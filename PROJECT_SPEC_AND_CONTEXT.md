@@ -153,7 +153,7 @@
 7. **`BUG-07` [UI, Hardcode, Git & Data Gaps]:**
    - `Library.WebClient` không có trang/modal xem chi tiết sách gọi `GET /books/{id}` (dù là `CN-01` & `API-02`).
    - `UserReservations.cshtml:93-96` rơi nhánh `else` hiển thị đơn `Pending` thành *"Đã giữ chỗ, chờ đến nhận"*.
-   - Hardcode 2 user mã PTIT (`B22DCCN001`, `B22DCCN002`) ở cả Seed Data và 3 trang Razor Pages; thiếu API `GET /users` và `GET /reservations`; fix cứng 4 thể loại ở `Index.cshtml`.
+   - Hardcode 2 user mã sinh viên trường khác ở cả Seed Data và 3 trang Razor Pages; thiếu API `GET /users` và `GET /reservations`; fix cứng 4 thể loại ở `Index.cshtml`.
    - Thư mục local thiếu `.git`; repo GitHub có 8 commit tạo hàng loạt trong 41 giây; `README.md:173` sót chữ `dbel/`; chưa có Quyển Báo cáo BTL chuẩn ICTU.
 
 ---

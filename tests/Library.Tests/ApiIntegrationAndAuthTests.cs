@@ -108,7 +108,7 @@ public class ApiIntegrationAndAuthTests : IClassFixture<LibraryApiTestFactory>
         var users = await _client.GetFromJsonAsync<List<UserDto>>("/users?role=Reader", JsonOptions);
         Assert.NotNull(users);
         Assert.Contains(users!, u => u.StudentCode == "DTC245200452" && u.FullName == "Nguyễn Tuấn Đạt");
-        Assert.DoesNotContain(users!, u => u.StudentCode.StartsWith("B22DCCN", StringComparison.OrdinalIgnoreCase));
+        Assert.All(users!, u => Assert.StartsWith("DTC", u.StudentCode, StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]

@@ -70,3 +70,15 @@
 - **Tệp tạo mới / chỉnh sửa:**
   - `LibrarySystem.sln`, `tests/Library.Tests/{Library.Tests.csproj,ReservationProcessorTests.cs,ApiIntegrationAndAuthTests.cs}`
   - `scripts/{start-and-check.ps1,test-system.ps1,test-resilience.ps1,test-dlq-retry.ps1,test-broker-outage.ps1,test-race-condition.ps1}`, `requests.http`
+
+---
+
+## Phase 5 — Tài liệu `README.md`, Kịch bản Vấn đáp, Quyển Báo cáo BTL chuẩn ICTU & Chốt Git Tag `du-an-final`
+
+- **Trạng thái:** Hoàn thành 100% — Toàn bộ tiêu chí nghiệm thu (Definition of Done) đã được kiểm chứng thực tế.
+- **Sản phẩm đã bàn giao:**
+  - `README.md`: Cập nhật trọn vẹn sơ đồ kiến trúc 5 container, máy trạng thái 7 trạng thái, bảng API/Auth, hướng dẫn khởi chạy & 5 kịch bản thực nghiệm.
+  - `docs/Bao_Cao_BTL_De20_NguyenTuanDat_DTC245200452.docx`: Quyển Báo cáo Bài tập lớn chuẩn ICTU (A4, lề `3.5/2.0/2.0/2.0 cm`, Times New Roman `13pt`, dãn dòng `1.5`, Bìa chính có khung + Bìa phụ + logo ICTU, GVHD `TS. Dương Thu Mây`, SVTH `Nguyễn Tuấn Đạt — DTC245200452 — CNTT K23C`, `THÁI NGUYÊN, 2026`, 4 Chương đầy đủ, Mục 3.8 Minh chứng sử dụng AI Human-in-the-Loop, số liệu thực nghiệm thật từ Phase 4).
+  - `docs/DEMO_AND_VIVA_GUIDE.md`: Kịch bản trình diễn 10 phút & 12 câu hỏi vấn đáp trọng tâm.
+  - `DEVLOG.md`: Nhật ký phát triển + thông tin điền Sheet `Dự án`.
+  - Git local: Nối tiếp chính xác lịch sử 8 commit ngày `16/11/2026` từ `origin/main` + 5 commit Phase 1–5 + tag local `du-an-final` (chưa push lên remote).
