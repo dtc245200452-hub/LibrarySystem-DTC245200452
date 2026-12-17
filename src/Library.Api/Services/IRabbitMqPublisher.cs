@@ -4,5 +4,6 @@ namespace Library.Api.Services;
 
 public interface IRabbitMqPublisher
 {
-    Task PublishReservationCreatedAsync(ReservationCreatedEvent evt, CancellationToken ct = default);
+    Task PublishRawToQueueAsync(string queueName, string payloadJson, string? correlationId, string? messageId = null, CancellationToken ct = default);
+    Task PublishDomainEventAsync(ReservationDomainEvent domainEvent, CancellationToken ct = default);
 }

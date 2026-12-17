@@ -1,6 +1,7 @@
 namespace Library.Contracts.Events;
 
 public record ReservationCreatedEvent(
+    Guid MessageId,
     Guid ReservationId,
     Guid BookId,
     Guid UserId,

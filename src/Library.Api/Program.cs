@@ -6,8 +6,16 @@ using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// 0. JSON Enum Serialization (Vá BUG-02: serialize enum thành chuỗi rõ ràng)
+builder.Services.ConfigureHttpJsonOptions(options =>
+{
+    options.SerializerOptions.Converters.Add(new JsonStringEnumConverter());
+    options.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
+});
 
 // 1. Add services to the container
 builder.Services.AddEndpointsApiExplorer();
@@ -30,19 +38,17 @@ builder.Services.AddDbContext<LibraryDbContext>(options =>
     options.UseNpgsql(connectionString);
 });
 
-// 3. RabbitMQ Publisher (Singleton)
+// 3. RabbitMQ Connection Provider & Thread-safe Publisher (Singleton - Vá BUG-01 & BUG-04)
+builder.Services.AddSingleton<IRabbitMqConnectionProvider, RabbitMqConnectionProvider>();
 builder.Services.AddSingleton<IRabbitMqPublisher, RabbitMqPublisher>();
 
-// 4. Health Checks: kiểm tra cả PostgreSQL lẫn RabbitMQ (Yêu cầu mở rộng E4)
-var rabbitHost = builder.Configuration["RabbitMQ:HostName"] ?? "localhost";
-var rabbitPort = int.TryParse(builder.Configuration["RabbitMQ:Port"], out var rp) ? rp : 5672;
-var rabbitUser = builder.Configuration["RabbitMQ:UserName"] ?? "guest";
-var rabbitPass = builder.Configuration["RabbitMQ:Password"] ?? "guest";
-var rabbitConnectionString = $"amqp://{rabbitUser}:{rabbitPass}@{rabbitHost}:{rabbitPort}/";
-
+// 4. Health Checks: kiểm tra cả PostgreSQL lẫn RabbitMQ dùng Singleton IConnection (Vá BUG-01)
 builder.Services.AddHealthChecks()
     .AddNpgSql(connectionString, name: "PostgreSQL", tags: new[] { "db", "ready" })
-    .AddRabbitMQ(rabbitConnectionString: rabbitConnectionString, name: "RabbitMQ", tags: new[] { "mq", "ready" });
+    .AddRabbitMQ(
+        async sp => await sp.GetRequiredService<IRabbitMqConnectionProvider>().GetConnectionAsync(),
+        name: "RabbitMQ",
+        tags: new[] { "mq", "ready" });
 
 // 5. CORS configuration
 builder.Services.AddCors(options =>
@@ -128,8 +134,8 @@ using (var scope = app.Services.CreateScope())
     {
         try
         {
-            await db.Database.EnsureCreatedAsync();
-            logger.LogInformation("Database verified and schema ensured successfully.");
+            await db.Database.MigrateAsync();
+            logger.LogInformation("Database verified and EF Core migrations applied successfully.");
             break;
         }
         catch (Exception ex)

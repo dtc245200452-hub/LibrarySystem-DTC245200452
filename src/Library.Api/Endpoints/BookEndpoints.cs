@@ -35,6 +35,7 @@ public static class BookEndpoints
                     b.Author,
                     b.Isbn,
                     b.Category,
+                    b.PublishYear,
                     b.TotalCopies,
                     b.AvailableCopies
                 ))
@@ -65,6 +66,7 @@ public static class BookEndpoints
                 book.Isbn,
                 book.Category,
                 book.Description,
+                book.PublishYear,
                 book.TotalCopies,
                 book.AvailableCopies
             );

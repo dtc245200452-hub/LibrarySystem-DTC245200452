@@ -8,9 +8,11 @@ public class Book
     public string? Isbn { get; set; }
     public string? Category { get; set; }
     public string? Description { get; set; }
+    public int PublishYear { get; set; }
     public int TotalCopies { get; set; }
     public int AvailableCopies { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 
-    // Navigation property
     public ICollection<Reservation> Reservations { get; set; } = new List<Reservation>();
 }

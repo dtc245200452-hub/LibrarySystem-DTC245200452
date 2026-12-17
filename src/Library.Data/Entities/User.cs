@@ -6,7 +6,8 @@ public class User
     public string FullName { get; set; } = string.Empty;
     public string Email { get; set; } = string.Empty;
     public string StudentCode { get; set; } = string.Empty;
+    public string Role { get; set; } = "Reader";
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
-    // Navigation property
     public ICollection<Reservation> Reservations { get; set; } = new List<Reservation>();
 }

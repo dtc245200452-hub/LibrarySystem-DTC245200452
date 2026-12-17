@@ -56,8 +56,9 @@ public static class ReservationEndpoints
                 "[CorrelationId: {CorrelationId}] Reservation {ReservationId} saved with status PENDING",
                 correlationId, reservation.Id);
 
-            // Publish message vào RabbitMQ
+            // Publish message vào RabbitMQ (sẽ nâng cấp lên Transactional Outbox ở Phase 2)
             var evt = new ReservationCreatedEvent(
+                MessageId: Guid.NewGuid(),
                 ReservationId: reservation.Id,
                 BookId: reservation.BookId,
                 UserId: reservation.UserId,
@@ -65,7 +66,12 @@ public static class ReservationEndpoints
                 CreatedAtUtc: reservation.CreatedAt
             );
 
-            await publisher.PublishReservationCreatedAsync(evt);
+            var payload = System.Text.Json.JsonSerializer.Serialize(evt);
+            await publisher.PublishRawToQueueAsync(
+                Library.Contracts.Messaging.RabbitMqTopology.DefaultWorkQueue,
+                payload,
+                correlationId,
+                evt.MessageId.ToString("N"));
 
             // Trả về 202 Accepted vì hệ thống tiếp nhận và xử lý bất đồng bộ
             var response = new ReservationStatusResponse(
@@ -103,12 +109,16 @@ public static class ReservationEndpoints
                 r.Book?.Title,
                 r.UserId,
                 r.User?.FullName,
+                r.User?.StudentCode,
                 r.Status,
                 r.RejectReason,
+                r.CorrelationId,
                 r.CreatedAt,
                 r.ProcessedAt,
+                r.ExpiresAt,
                 r.BorrowedAt,
-                r.ReturnedAt
+                r.ReturnedAt,
+                r.CancelledAt
             );
 
             return Results.Ok(dto);
@@ -217,12 +227,16 @@ public static class ReservationEndpoints
                     r.Book != null ? r.Book.Title : null,
                     r.UserId,
                     r.User != null ? r.User.FullName : null,
+                    r.User != null ? r.User.StudentCode : null,
                     r.Status,
                     r.RejectReason,
+                    r.CorrelationId,
                     r.CreatedAt,
                     r.ProcessedAt,
+                    r.ExpiresAt,
                     r.BorrowedAt,
-                    r.ReturnedAt
+                    r.ReturnedAt,
+                    r.CancelledAt
                 ))
                 .ToListAsync();
 
