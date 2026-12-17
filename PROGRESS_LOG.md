@@ -22,3 +22,20 @@
   - `dotnet restore LibrarySystem.sln` -> Thành công.
   - `dotnet ef migrations add InitialSchema --project src/Library.Data --startup-project src/Library.Api --output-dir Migrations` -> Thành công.
   - `dotnet build LibrarySystem.sln -c Release --no-restore` -> `Build succeeded. 0 Error(s)`.
+
+---
+
+## Phase 2 — Lõi Hệ thống Phân tán: Outbox, Auth (`JWT` + `X-Api-Key`), Worker Atomic Tx, Retry/DLQ, Sweeper, Pub/Sub & SignalR
+
+- **Trạng thái:** Hoàn thành (`dotnet build LibrarySystem.sln -c Release`: `Build succeeded. 0 Error(s)`).
+- **Ánh xạ yêu cầu đã đóng:**
+  - `BUG-03`: Triển khai **Transactional Outbox** trong `POST /reservations` (`Reservation` + `OutboxMessage` commit trong cùng DB Transaction) + `OutboxRelayService` & `OutboxSignal` + `OutboxHealthCheck`.
+  - `BUG-05` & `MR-01` & `MR-02`: Tách `ReservationProcessor` bọc toàn bộ kiểm tra `ProcessedMessages` (Idempotency) + luật chặn đặt trùng đầu sách + giới hạn `5` cuốn/người + Atomic SQL trừ kho + cập nhật trạng thái & `ExpiresAt` trong cùng 1 DB Transaction; `ReservationConsumer` triển khai **Bounded Retry 3 lần (Exponential Backoff 1s -> 2s -> 4s)** trước khi định tuyến sang DLQ (`book-reservations.dlq`), Poison Message đẩy thẳng DLQ.
+  - `BUG-06`: Sửa triệt để Lost Update tại `PUT /reservations/{id}/return` và `PUT /reservations/{id}/cancel` bằng Atomic SQL `UPDATE` có điều kiện trong DB Transaction.
+  - `ADR-03`: Bổ sung `PUT /reservations/{id}/cancel` và `HoldExpirationSweeper` tự động thu hồi giữ chỗ quá hạn kèm hoàn kho nguyên tử.
+  - `ADR-04` (`MR-06`): Triển khai Composite Auth Policy `"Librarian"` (`JWT Bearer` từ `POST /auth/login` + `X-Api-Key`), giữ mở 5 API bắt buộc cho Độc giả, bảo vệ `borrow`, `return`, `POST /books`, `GET /audit-logs`, `GET /stats`, tích hợp nút Authorize trên Swagger.
+  - `ADR-01` (`MR-07`): Triển khai Topic Exchange `library.events` fan-out đồng thời sang `AuditEventSubscriber` (`library.events.audit` -> ghi `AuditLogs`) và `RealtimeNotificationSubscriber` (`library.events.realtime` -> đẩy SignalR Hub `/hubs/reservations`).
+  - `MR-05`: Cấu hình Structured Console Logging cho cả `Library.Api` và `Library.Worker`.
+- **Tệp tạo mới / chỉnh sửa chính:**
+  - `src/Library.Api/Auth/LibrarianAuth.cs`, `Hubs/ReservationHub.cs`, `Services/{OutboxSignal,OutboxRelayService,OutboxHealthCheck,RealtimeNotificationSubscriber}.cs`, `Endpoints/{BookEndpoints,ReservationEndpoints,SystemEndpoints}.cs`, `Program.cs`, `appsettings.json`
+  - `src/Library.Worker/Services/{WorkerEventPublisher,ReservationProcessor}.cs`, `ReservationConsumer.cs`, `HoldExpirationSweeper.cs`, `AuditEventSubscriber.cs`, `Program.cs`, `appsettings.json`

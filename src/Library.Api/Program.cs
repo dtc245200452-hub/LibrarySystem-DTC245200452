@@ -1,14 +1,40 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Library.Api.Auth;
 using Library.Api.Endpoints;
+using Library.Api.Hubs;
 using Library.Api.Middleware;
 using Library.Api.Services;
 using Library.Data;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Diagnostics.HealthChecks;
-using System.Text.Json;
-using System.Text.Json.Serialization;
+using Microsoft.IdentityModel.Tokens;
+using Microsoft.OpenApi.Models;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// Structured Console Logging (hỗ trợ bật JSON qua biến môi trường Logging:UseJsonConsole=true)
+if (builder.Configuration.GetValue<bool>("Logging:UseJsonConsole"))
+{
+    builder.Logging.AddJsonConsole(options =>
+    {
+        options.IncludeScopes = true;
+        options.TimestampFormat = "yyyy-MM-ddTHH:mm:ss.fffZ";
+        options.UseUtcTimestamp = true;
+    });
+}
+else
+{
+    builder.Logging.AddSimpleConsole(options =>
+    {
+        options.IncludeScopes = true;
+        options.SingleLine = true;
+        options.TimestampFormat = "HH:mm:ss ";
+    });
+}
 
 // 0. JSON Enum Serialization (Vá BUG-02: serialize enum thành chuỗi rõ ràng)
 builder.Services.ConfigureHttpJsonOptions(options =>
@@ -17,19 +43,49 @@ builder.Services.ConfigureHttpJsonOptions(options =>
     options.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
 });
 
-// 1. Add services to the container
+// 1. Swagger / OpenAPI kèm hỗ trợ JWT Bearer & X-Api-Key
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(c =>
 {
-    c.SwaggerDoc("v1", new()
+    c.SwaggerDoc("v1", new OpenApiInfo
     {
         Title = "Library Reservation System API",
         Version = "v1",
-        Description = "API cho Hệ thống Thư viện và Đặt mượn sách phân tán (Đề tài 20 - PTUDPT)"
+        Description = "API cho Hệ thống Thư viện và Đặt mượn sách phân tán (Đề tài 20 - PTUDPT - ICTU)"
+    });
+
+    c.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
+    {
+        Description = "Nhập JWT Bearer token (lấy từ POST /auth/login). Ví dụ: Bearer {token}",
+        Name = "Authorization",
+        In = ParameterLocation.Header,
+        Type = SecuritySchemeType.Http,
+        Scheme = "bearer",
+        BearerFormat = "JWT"
+    });
+
+    c.AddSecurityDefinition("ApiKey", new OpenApiSecurityScheme
+    {
+        Description = "Nhập X-Api-Key dành cho Thủ thư",
+        Name = LibrarianAuthConstants.ApiKeyHeaderName,
+        In = ParameterLocation.Header,
+        Type = SecuritySchemeType.ApiKey
+    });
+
+    c.AddSecurityRequirement(new OpenApiSecurityRequirement
+    {
+        {
+            new OpenApiSecurityScheme { Reference = new OpenApiReference { Type = ReferenceType.SecurityScheme, Id = "Bearer" } },
+            Array.Empty<string>()
+        },
+        {
+            new OpenApiSecurityScheme { Reference = new OpenApiReference { Type = ReferenceType.SecurityScheme, Id = "ApiKey" } },
+            Array.Empty<string>()
+        }
     });
 });
 
-// 2. Database Connection
+// 2. Database Connection (PostgreSQL)
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection")
     ?? "Host=localhost;Port=5432;Database=librarydb;Username=postgres;Password=postgres";
 
@@ -38,32 +94,83 @@ builder.Services.AddDbContext<LibraryDbContext>(options =>
     options.UseNpgsql(connectionString);
 });
 
-// 3. RabbitMQ Connection Provider & Thread-safe Publisher (Singleton - Vá BUG-01 & BUG-04)
+// 3. Authentication & Authorization (JWT Bearer + X-Api-Key cho Role Librarian)
+var jwtSecret = builder.Configuration["Auth:JwtSecret"] ?? LibrarianAuthConstants.DefaultJwtSecret;
+var jwtIssuer = builder.Configuration["Auth:JwtIssuer"] ?? "Library.Api";
+var jwtAudience = builder.Configuration["Auth:JwtAudience"] ?? "Library.Clients";
+
+builder.Services.AddSingleton<JwtTokenService>();
+builder.Services
+    .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(options =>
+    {
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidateIssuer = true,
+            ValidateAudience = true,
+            ValidateLifetime = true,
+            ValidateIssuerSigningKey = true,
+            ValidIssuer = jwtIssuer,
+            ValidAudience = jwtAudience,
+            IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtSecret))
+        };
+    })
+    .AddScheme<AuthenticationSchemeOptions, ApiKeyAuthenticationHandler>(
+        LibrarianAuthConstants.ApiKeyScheme, _ => { });
+
+builder.Services.AddAuthorization(options =>
+{
+    options.AddPolicy(LibrarianAuthConstants.PolicyName, policy =>
+    {
+        policy.AddAuthenticationSchemes(
+            JwtBearerDefaults.AuthenticationScheme,
+            LibrarianAuthConstants.ApiKeyScheme);
+        policy.RequireAuthenticatedUser();
+        policy.RequireRole(LibrarianAuthConstants.LibrarianRole);
+    });
+});
+
+// 4. SignalR Realtime Hub
+builder.Services.AddSignalR().AddJsonProtocol(options =>
+{
+    options.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter());
+    options.PayloadSerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
+});
+
+// 5. RabbitMQ Connection Provider, Thread-Safe Publisher & Transactional Outbox
 builder.Services.AddSingleton<IRabbitMqConnectionProvider, RabbitMqConnectionProvider>();
 builder.Services.AddSingleton<IRabbitMqPublisher, RabbitMqPublisher>();
+builder.Services.AddSingleton<OutboxSignal>();
 
-// 4. Health Checks: kiểm tra cả PostgreSQL lẫn RabbitMQ dùng Singleton IConnection (Vá BUG-01)
+if (!builder.Configuration.GetValue<bool>("Testing:DisableBackgroundServices"))
+{
+    builder.Services.AddHostedService<OutboxRelayService>();
+    builder.Services.AddHostedService<RealtimeNotificationSubscriber>();
+}
+
+// 6. Health Checks: PostgreSQL, RabbitMQ (Singleton IConnection - Vá BUG-01), OutboxBacklog
 builder.Services.AddHealthChecks()
     .AddNpgSql(connectionString, name: "PostgreSQL", tags: new[] { "db", "ready" })
     .AddRabbitMQ(
         async sp => await sp.GetRequiredService<IRabbitMqConnectionProvider>().GetConnectionAsync(),
         name: "RabbitMQ",
-        tags: new[] { "mq", "ready" });
+        tags: new[] { "mq", "ready" })
+    .AddCheck<OutboxHealthCheck>("OutboxBacklog", tags: new[] { "outbox", "ready" });
 
-// 5. CORS configuration
+// 7. CORS (hỗ trợ cả REST lẫn SignalR WebSocket từ WebClient)
 builder.Services.AddCors(options =>
 {
     options.AddDefaultPolicy(policy =>
     {
-        policy.AllowAnyOrigin()
+        policy.SetIsOriginAllowed(_ => true)
               .AllowAnyMethod()
-              .AllowAnyHeader();
+              .AllowAnyHeader()
+              .AllowCredentials();
     });
 });
 
 var app = builder.Build();
 
-// Configure the HTTP request pipeline
 app.UseSwagger();
 app.UseSwaggerUI(c =>
 {
@@ -72,11 +179,11 @@ app.UseSwaggerUI(c =>
 });
 
 app.UseCors();
-
-// Correlation ID Middleware (Distributed Tracing)
 app.UseMiddleware<CorrelationIdMiddleware>();
+app.UseAuthentication();
+app.UseAuthorization();
 
-// Health check endpoint với JSON chi tiết từng thành phần
+// Health check endpoint trả JSON chi tiết từng thành phần
 app.MapHealthChecks("/healthz", new HealthCheckOptions
 {
     ResponseWriter = async (context, report) =>
@@ -85,13 +192,14 @@ app.MapHealthChecks("/healthz", new HealthCheckOptions
         var result = JsonSerializer.Serialize(new
         {
             status = report.Status.ToString(),
-            totalDuration = report.TotalDuration.TotalMilliseconds + " ms",
+            totalDuration = $"{report.TotalDuration.TotalMilliseconds:F1} ms",
             components = report.Entries.Select(e => new
             {
                 name = e.Key,
                 status = e.Value.Status.ToString(),
                 description = e.Value.Description,
-                duration = e.Value.Duration.TotalMilliseconds + " ms"
+                duration = $"{e.Value.Duration.TotalMilliseconds:F1} ms",
+                data = e.Value.Data
             })
         }, new JsonSerializerOptions { WriteIndented = true });
 
@@ -100,36 +208,35 @@ app.MapHealthChecks("/healthz", new HealthCheckOptions
 });
 
 // Minimal API Route Groups
-app.MapGroup("/books")
-   .WithTags("Books")
-   .MapBookEndpoints();
+app.MapGroup("/books").WithTags("Books").MapBookEndpoints();
+app.MapGroup("/reservations").WithTags("Reservations").MapReservationEndpoints();
+app.MapGroup("/users").WithTags("Users").MapUserEndpoints();
+app.MapSystemEndpoints();
 
-app.MapGroup("/reservations")
-   .WithTags("Reservations")
-   .MapReservationEndpoints();
+// SignalR Hub
+app.MapHub<ReservationHub>("/hubs/reservations");
 
-app.MapGroup("/users")
-   .WithTags("Users")
-   .MapUserEndpoints();
-
-// Root endpoint for quick sanity check
+// Root sanity endpoint
 app.MapGet("/", () => Results.Ok(new
 {
     system = "Library Reservation System API",
+    version = "2.0-ICTU",
     status = "Running",
     timestamp = DateTime.UtcNow,
     documentation = "/swagger",
-    healthCheck = "/healthz"
+    healthCheck = "/healthz",
+    signalRHub = "/hubs/reservations"
 }));
 
-// Automatic database migration/creation on startup with retry
-using (var scope = app.Services.CreateScope())
+// Automatic EF Core Migration on startup with retry
+if (!app.Configuration.GetValue<bool>("Testing:SkipStartupMigration"))
 {
+    using var scope = app.Services.CreateScope();
     var logger = scope.ServiceProvider.GetRequiredService<ILogger<Program>>();
     var db = scope.ServiceProvider.GetRequiredService<LibraryDbContext>();
 
-    logger.LogInformation("Verifying database connectivity and ensuring schema...");
-    int maxRetries = 10;
+    logger.LogInformation("Verifying database connectivity and applying EF Core migrations...");
+    const int maxRetries = 10;
     for (int attempt = 1; attempt <= maxRetries; attempt++)
     {
         try
@@ -140,7 +247,7 @@ using (var scope = app.Services.CreateScope())
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "Failed to connect to database (attempt {Attempt}/{MaxRetries}). Retrying in 3s...", attempt, maxRetries);
+            logger.LogWarning(ex, "Failed to connect/migrate database (attempt {Attempt}/{MaxRetries}). Retrying in 3s...", attempt, maxRetries);
             if (attempt == maxRetries)
             {
                 logger.LogError(ex, "Could not establish database connection after multiple attempts.");
@@ -152,3 +259,5 @@ using (var scope = app.Services.CreateScope())
 }
 
 app.Run();
+
+public partial class Program { }

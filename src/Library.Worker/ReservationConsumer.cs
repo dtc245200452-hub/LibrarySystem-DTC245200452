@@ -1,17 +1,24 @@
 using System.Text;
 using System.Text.Json;
-using Library.Contracts.Enums;
+using System.Text.Json.Serialization;
 using Library.Contracts.Events;
-using Library.Data;
-using Microsoft.EntityFrameworkCore;
+using Library.Contracts.Messaging;
+using Library.Worker.Services;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
 
 namespace Library.Worker;
 
-public class ReservationConsumer : BackgroundService
+public sealed class ReservationConsumer : BackgroundService
 {
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true,
+        Converters = { new JsonStringEnumConverter() }
+    };
+
     private readonly IServiceScopeFactory _scopeFactory;
+    private readonly WorkerEventPublisher _eventPublisher;
     private readonly IConfiguration _config;
     private readonly ILogger<ReservationConsumer> _logger;
     private IConnection? _connection;
@@ -19,25 +26,27 @@ public class ReservationConsumer : BackgroundService
 
     public ReservationConsumer(
         IServiceScopeFactory scopeFactory,
+        WorkerEventPublisher eventPublisher,
         IConfiguration config,
         ILogger<ReservationConsumer> logger)
     {
         _scopeFactory = scopeFactory;
+        _eventPublisher = eventPublisher;
         _config = config;
         _logger = logger;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        _logger.LogInformation("Reservation Worker BackgroundService is starting...");
+        _logger.LogInformation("ReservationConsumer BackgroundService is starting...");
 
         var host = _config["RabbitMQ:HostName"] ?? "localhost";
         var port = int.TryParse(_config["RabbitMQ:Port"], out var p) ? p : 5672;
         var user = _config["RabbitMQ:UserName"] ?? "guest";
         var pass = _config["RabbitMQ:Password"] ?? "guest";
-        var queueName = _config["RabbitMQ:QueueName"] ?? "book-reservations";
-        var dlxExchange = "dlx.book-reservations";
-        var dlqQueue = $"{queueName}.dlq";
+        var queueName = _config["RabbitMQ:QueueName"] ?? RabbitMqTopology.DefaultWorkQueue;
+        var dlqQueue = RabbitMqTopology.GetDeadLetterQueue(queueName);
+        var maxRetryCount = _config.GetValue<int?>("RabbitMQ:MaxRetryCount") ?? 3;
 
         var factory = new ConnectionFactory
         {
@@ -46,25 +55,27 @@ public class ReservationConsumer : BackgroundService
             UserName = user,
             Password = pass,
             AutomaticRecoveryEnabled = true,
+            TopologyRecoveryEnabled = true,
             NetworkRecoveryInterval = TimeSpan.FromSeconds(5)
         };
 
-        // 1. Kết nối với RabbitMQ (có cơ chế Retry khi khởi động cùng Docker)
-        int attempts = 0;
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
-                attempts++;
-                _logger.LogInformation("Connecting to RabbitMQ at {Host}:{Port} (attempt {Attempt})...", host, port, attempts);
+                _logger.LogInformation("Connecting to RabbitMQ at {Host}:{Port}...", host, port);
                 _connection = await factory.CreateConnectionAsync(stoppingToken);
                 _channel = await _connection.CreateChannelAsync(cancellationToken: stoppingToken);
-                _logger.LogInformation("Successfully connected to RabbitMQ.");
+                _logger.LogInformation("ReservationConsumer connected to RabbitMQ.");
                 break;
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                return;
             }
             catch (Exception ex)
             {
-                _logger.LogWarning("RabbitMQ not ready yet ({Message}). Retrying in 3s...", ex.Message);
+                _logger.LogWarning("RabbitMQ not ready ({Message}). Retrying in 3s...", ex.Message);
                 await Task.Delay(3000, stoppingToken);
             }
         }
@@ -74,34 +85,29 @@ public class ReservationConsumer : BackgroundService
             return;
         }
 
-        // 2. Thiết lập Dead-Letter Exchange & Queue
         await _channel.ExchangeDeclareAsync(
-            exchange: dlxExchange,
+            exchange: RabbitMqTopology.DeadLetterExchange,
             type: ExchangeType.Direct,
             durable: true,
             autoDelete: false,
-            cancellationToken: stoppingToken
-        );
+            cancellationToken: stoppingToken);
 
         await _channel.QueueDeclareAsync(
             queue: dlqQueue,
             durable: true,
             exclusive: false,
             autoDelete: false,
-            cancellationToken: stoppingToken
-        );
+            cancellationToken: stoppingToken);
 
         await _channel.QueueBindAsync(
             queue: dlqQueue,
-            exchange: dlxExchange,
+            exchange: RabbitMqTopology.DeadLetterExchange,
             routingKey: dlqQueue,
-            cancellationToken: stoppingToken
-        );
+            cancellationToken: stoppingToken);
 
-        // 3. Khai báo Main Queue với Dead-Letter Queue
         var queueArgs = new Dictionary<string, object?>
         {
-            { "x-dead-letter-exchange", dlxExchange },
+            { "x-dead-letter-exchange", RabbitMqTopology.DeadLetterExchange },
             { "x-dead-letter-routing-key", dlqQueue }
         };
 
@@ -111,127 +117,149 @@ public class ReservationConsumer : BackgroundService
             exclusive: false,
             autoDelete: false,
             arguments: queueArgs,
-            cancellationToken: stoppingToken
-        );
+            cancellationToken: stoppingToken);
 
-        // Prefetch count = 1: Đảm bảo Worker xử lý tuần tự từng thông điệp, kiểm soát lưu lượng
         await _channel.BasicQosAsync(prefetchSize: 0, prefetchCount: 1, global: false, cancellationToken: stoppingToken);
+        _logger.LogInformation("Listening on queue '{Queue}' (DLQ: '{Dlq}', MaxRetry: {MaxRetry})...", queueName, dlqQueue, maxRetryCount);
 
-        _logger.LogInformation("Listening on queue: '{Queue}' (DLQ: '{Dlq}')...", queueName, dlqQueue);
-
-        // 4. Đăng ký Consumer xử lý thông điệp
         var consumer = new AsyncEventingBasicConsumer(_channel);
-        consumer.ReceivedAsync += async (sender, ea) =>
+        consumer.ReceivedAsync += async (_, ea) =>
         {
-            var body = ea.Body.ToArray();
-            var json = Encoding.UTF8.GetString(body);
+            var bodyBytes = ea.Body.ToArray();
+            var json = Encoding.UTF8.GetString(bodyBytes);
             var correlationId = ea.BasicProperties?.CorrelationId ?? "N/A";
+            var retryCount = ExtractRetryCount(ea.BasicProperties?.Headers);
 
             using (_logger.BeginScope(new Dictionary<string, object>
             {
+                ["ServiceName"] = "Library.Worker",
                 ["CorrelationId"] = correlationId,
-                ["DeliveryTag"] = ea.DeliveryTag
+                ["DeliveryTag"] = ea.DeliveryTag,
+                ["RetryCount"] = retryCount
             }))
             {
-                _logger.LogInformation("[CorrelationId: {CorrelationId}] Received message: {Json}", correlationId, json);
+                _logger.LogInformation("[CorrelationId: {CorrelationId}] Received message (Retry={RetryCount})", correlationId, retryCount);
+
+                ReservationCreatedEvent? evt;
+                try
+                {
+                    evt = JsonSerializer.Deserialize<ReservationCreatedEvent>(json, JsonOptions);
+                }
+                catch (JsonException jex)
+                {
+                    _logger.LogWarning(jex, "[CorrelationId: {CorrelationId}] Poison message (invalid JSON). Routing directly to DLQ.", correlationId);
+                    await _channel.BasicNackAsync(ea.DeliveryTag, multiple: false, requeue: false);
+                    return;
+                }
+
+                if (evt is null || evt.ReservationId == Guid.Empty || evt.BookId == Guid.Empty || evt.UserId == Guid.Empty)
+                {
+                    _logger.LogWarning("[CorrelationId: {CorrelationId}] Poison message (missing required IDs). Routing directly to DLQ.", correlationId);
+                    await _channel.BasicNackAsync(ea.DeliveryTag, multiple: false, requeue: false);
+                    return;
+                }
 
                 try
                 {
-                    var evt = JsonSerializer.Deserialize<ReservationCreatedEvent>(json);
-                    if (evt is null)
+                    using var scope = _scopeFactory.CreateScope();
+                    var processor = scope.ServiceProvider.GetRequiredService<IReservationProcessor>();
+                    var domainEvent = await processor.ProcessAsync(evt, stoppingToken);
+
+                    if (domainEvent is not null)
                     {
-                        _logger.LogWarning("Invalid message format. Moving to DLQ.");
-                        // Nack không requeue để chuyển thẳng vào Dead Letter Queue
-                        await _channel.BasicNackAsync(ea.DeliveryTag, multiple: false, requeue: false);
-                        return;
+                        await _eventPublisher.PublishDomainEventAsync(domainEvent, stoppingToken);
                     }
 
-                    // Xử lý nghiệp vụ đặt mượn sách
-                    await ProcessReservationAsync(evt, correlationId, stoppingToken);
-
-                    // Xử lý thành công -> Gửi ACK
                     await _channel.BasicAckAsync(ea.DeliveryTag, multiple: false);
-                    _logger.LogInformation("[CorrelationId: {CorrelationId}] Message acknowledged successfully.", correlationId);
+                    _logger.LogInformation("[CorrelationId: {CorrelationId}] Message ACKed for Reservation {ReservationId}.", correlationId, evt.ReservationId);
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogError(ex, "[CorrelationId: {CorrelationId}] Error processing reservation message.", correlationId);
+                    if (retryCount < maxRetryCount)
+                    {
+                        var nextRetry = retryCount + 1;
+                        var delaySeconds = (int)Math.Pow(2, retryCount); // 1s, 2s, 4s
+                        _logger.LogWarning(
+                            ex,
+                            "[CorrelationId: {CorrelationId}] Transient error processing Reservation {ReservationId}. Retrying ({NextRetry}/{MaxRetry}) after {Delay}s...",
+                            correlationId, evt.ReservationId, nextRetry, maxRetryCount, delaySeconds);
 
-                    // Nếu có lỗi hệ thống ngoài ý muốn, nack không requeue để chuyển sang DLQ tránh loop vô tận
-                    await _channel.BasicNackAsync(ea.DeliveryTag, multiple: false, requeue: false);
+                        try
+                        {
+                            await Task.Delay(TimeSpan.FromSeconds(delaySeconds), stoppingToken);
+                            var retryHeaders = new Dictionary<string, object?>
+                            {
+                                [RabbitMqTopology.RetryCountHeader] = nextRetry,
+                                [RabbitMqTopology.LastErrorHeader] = ex.Message
+                            };
+                            var props = new BasicProperties
+                            {
+                                Persistent = true,
+                                ContentType = "application/json",
+                                CorrelationId = correlationId,
+                                MessageId = ea.BasicProperties?.MessageId ?? evt.MessageId.ToString("N"),
+                                Headers = retryHeaders
+                            };
+
+                            await _channel.BasicPublishAsync(
+                                exchange: string.Empty,
+                                routingKey: queueName,
+                                mandatory: true,
+                                basicProperties: props,
+                                body: bodyBytes,
+                                cancellationToken: stoppingToken);
+
+                            await _channel.BasicAckAsync(ea.DeliveryTag, multiple: false);
+                        }
+                        catch (Exception pubEx)
+                        {
+                            _logger.LogError(pubEx, "Failed to republish retry message; Nacking to DLQ.");
+                            await _channel.BasicNackAsync(ea.DeliveryTag, multiple: false, requeue: false);
+                        }
+                    }
+                    else
+                    {
+                        _logger.LogError(
+                            ex,
+                            "[CorrelationId: {CorrelationId}] Exhausted {MaxRetry} retries for Reservation {ReservationId}. Routing to DLQ.",
+                            correlationId, maxRetryCount, evt.ReservationId);
+
+                        await _channel.BasicNackAsync(ea.DeliveryTag, multiple: false, requeue: false);
+                    }
                 }
             }
         };
 
         await _channel.BasicConsumeAsync(
             queue: queueName,
-            autoAck: false, // Manual ACK cho độ tin cậy tuyệt đối
+            autoAck: false,
             consumer: consumer,
-            cancellationToken: stoppingToken
-        );
+            cancellationToken: stoppingToken);
 
-        // Giữ BackgroundService hoạt động liên tục
         await Task.Delay(Timeout.Infinite, stoppingToken);
     }
 
-    private async Task ProcessReservationAsync(ReservationCreatedEvent evt, string correlationId, CancellationToken ct)
+    private static int ExtractRetryCount(IDictionary<string, object?>? headers)
     {
-        using var scope = _scopeFactory.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<LibraryDbContext>();
-
-        // 1. Kiểm tra Idempotency (Yêu cầu mở rộng E2)
-        var reservation = await db.Reservations.Include(r => r.Book).FirstOrDefaultAsync(r => r.Id == evt.ReservationId, ct);
-        if (reservation is null)
+        if (headers is null || !headers.TryGetValue(RabbitMqTopology.RetryCountHeader, out var raw) || raw is null)
         {
-            _logger.LogWarning("[CorrelationId: {CorrelationId}] Reservation {ReservationId} not found in DB.", correlationId, evt.ReservationId);
-            return;
+            return 0;
         }
 
-        if (reservation.Status != ReservationStatus.Pending)
+        return raw switch
         {
-            _logger.LogInformation(
-                "[CorrelationId: {CorrelationId}] Reservation {ReservationId} already processed (Status: {Status}). Idempotency applied, skipping.",
-                correlationId, evt.ReservationId, reservation.Status);
-            return;
-        }
-
-        // 2. Chống Race Condition / Overbooking bằng Atomic SQL Update
-        // Trừ AvailableCopies chỉ khi AvailableCopies > 0
-        var rowsAffected = await db.Database.ExecuteSqlInterpolatedAsync(
-            $@"UPDATE ""Books"" 
-               SET ""AvailableCopies"" = ""AvailableCopies"" - 1 
-               WHERE ""Id"" = {evt.BookId} AND ""AvailableCopies"" > 0",
-            ct
-        );
-
-        if (rowsAffected > 0)
-        {
-            // Đặt sách thành công -> Trạng thái Reserved
-            reservation.Status = ReservationStatus.Reserved;
-            reservation.ProcessedAt = DateTime.UtcNow;
-
-            _logger.LogInformation(
-                "[CorrelationId: {CorrelationId}] SUCCESS: Book {BookId} reserved for Reservation {ReservationId}. Status -> RESERVED",
-                correlationId, evt.BookId, evt.ReservationId);
-        }
-        else
-        {
-            // Hết sách khả dụng -> Trạng thái Rejected
-            reservation.Status = ReservationStatus.Rejected;
-            reservation.RejectReason = "Sách đã hết bản khả dụng tại thời điểm xử lý.";
-            reservation.ProcessedAt = DateTime.UtcNow;
-
-            _logger.LogInformation(
-                "[CorrelationId: {CorrelationId}] REJECTED: Book {BookId} has no available copies. Status -> REJECTED",
-                correlationId, evt.BookId, evt.ReservationId);
-        }
-
-        await db.SaveChangesAsync(ct);
+            int i => i,
+            long l => (int)l,
+            byte b => b,
+            byte[] bytes when int.TryParse(Encoding.UTF8.GetString(bytes), out var parsed) => parsed,
+            _ when int.TryParse(raw.ToString(), out var parsed) => parsed,
+            _ => 0
+        };
     }
 
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
-        _logger.LogInformation("Stopping Reservation Worker...");
+        _logger.LogInformation("Stopping ReservationConsumer...");
         try
         {
             if (_channel is not null)
@@ -239,7 +267,6 @@ public class ReservationConsumer : BackgroundService
                 await _channel.CloseAsync(cancellationToken);
                 _channel.Dispose();
             }
-
             if (_connection is not null)
             {
                 await _connection.CloseAsync(cancellationToken);
@@ -248,7 +275,7 @@ public class ReservationConsumer : BackgroundService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Error while closing RabbitMQ channel/connection on worker stop.");
+            _logger.LogWarning(ex, "Error closing RabbitMQ channel/connection on worker stop.");
         }
 
         await base.StopAsync(cancellationToken);

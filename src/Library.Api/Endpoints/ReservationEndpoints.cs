@@ -1,8 +1,12 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Library.Api.Auth;
 using Library.Api.Middleware;
 using Library.Api.Services;
 using Library.Contracts.DTOs;
 using Library.Contracts.Enums;
 using Library.Contracts.Events;
+using Library.Contracts.Messaging;
 using Library.Data;
 using Library.Data.Entities;
 using Microsoft.EntityFrameworkCore;
@@ -11,80 +15,160 @@ namespace Library.Api.Endpoints;
 
 public static class ReservationEndpoints
 {
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        Converters = { new JsonStringEnumConverter() }
+    };
+
     public static RouteGroupBuilder MapReservationEndpoints(this RouteGroupBuilder group)
     {
-        // POST /reservations - Gửi yêu cầu đặt mượn sách (Xử lý bất đồng bộ qua RabbitMQ)
+        // GET /reservations - Danh sách tổng hợp đặt mượn (có lọc theo status, userId, phân trang)
+        group.MapGet("/", async (
+            LibraryDbContext db,
+            ReservationStatus? status,
+            Guid? userId,
+            int page = 1,
+            int pageSize = 50) =>
+        {
+            page = Math.Max(1, page);
+            pageSize = Math.Clamp(pageSize, 1, 200);
+
+            var query = db.Reservations
+                .AsNoTracking()
+                .Include(r => r.Book)
+                .Include(r => r.User)
+                .AsQueryable();
+
+            if (status.HasValue)
+            {
+                query = query.Where(r => r.Status == status.Value);
+            }
+
+            if (userId.HasValue)
+            {
+                query = query.Where(r => r.UserId == userId.Value);
+            }
+
+            var list = await query
+                .OrderByDescending(r => r.CreatedAt)
+                .Skip((page - 1) * pageSize)
+                .Take(pageSize)
+                .Select(r => new ReservationDto(
+                    r.Id,
+                    r.BookId,
+                    r.Book != null ? r.Book.Title : null,
+                    r.UserId,
+                    r.User != null ? r.User.FullName : null,
+                    r.User != null ? r.User.StudentCode : null,
+                    r.Status,
+                    r.RejectReason,
+                    r.CorrelationId,
+                    r.CreatedAt,
+                    r.ProcessedAt,
+                    r.ExpiresAt,
+                    r.BorrowedAt,
+                    r.ReturnedAt,
+                    r.CancelledAt
+                ))
+                .ToListAsync();
+
+            return Results.Ok(list);
+        })
+        .WithName("GetReservations")
+        .WithSummary("Tra cứu danh sách tổng hợp yêu cầu đặt mượn")
+        .Produces<List<ReservationDto>>(StatusCodes.Status200OK);
+
+        // POST /reservations - Gửi yêu cầu đặt mượn sách (Transactional Outbox - Vá BUG-03)
         group.MapPost("/", async (
             CreateReservationRequest request,
             LibraryDbContext db,
-            IRabbitMqPublisher publisher,
+            OutboxSignal outboxSignal,
+            IConfiguration config,
             HttpContext httpContext,
             ILogger<Program> logger) =>
         {
-            var correlationId = httpContext.Items[CorrelationIdMiddleware.HeaderKey]?.ToString();
-            logger.LogInformation("[CorrelationId: {CorrelationId}] POST /reservations: User {UserId} requesting Book {BookId}",
+            var correlationId = httpContext.Items[CorrelationIdMiddleware.HeaderKey]?.ToString() ?? Guid.NewGuid().ToString("N");
+            logger.LogInformation(
+                "[CorrelationId: {CorrelationId}] POST /reservations: User {UserId} requesting Book {BookId}",
                 correlationId, request.UserId, request.BookId);
 
-            // Kiểm tra sách và người dùng có tồn tại không
-            var book = await db.Books.FindAsync(request.BookId);
-            if (book is null)
+            if (request.BookId == Guid.Empty || request.UserId == Guid.Empty)
             {
-                return Results.NotFound(new { message = $"Không tìm thấy sách với mã: {request.BookId}" });
+                return Results.BadRequest(new { message = "BookId và UserId là bắt buộc.", correlationId });
             }
 
-            var user = await db.Users.FindAsync(request.UserId);
-            if (user is null)
+            var bookExists = await db.Books.AsNoTracking().AnyAsync(b => b.Id == request.BookId);
+            if (!bookExists)
             {
-                return Results.NotFound(new { message = $"Không tìm thấy người dùng với mã: {request.UserId}" });
+                return Results.NotFound(new { message = $"Không tìm thấy sách với mã: {request.BookId}", correlationId });
             }
 
-            // Tạo bản ghi Reservation ban đầu ở trạng thái Pending
+            var userExists = await db.Users.AsNoTracking().AnyAsync(u => u.Id == request.UserId);
+            if (!userExists)
+            {
+                return Results.NotFound(new { message = $"Không tìm thấy người dùng với mã: {request.UserId}", correlationId });
+            }
+
+            var workQueue = config["RabbitMQ:QueueName"] ?? RabbitMqTopology.DefaultWorkQueue;
+            var now = DateTime.UtcNow;
+            var reservationId = Guid.NewGuid();
+            var messageId = Guid.NewGuid();
+
             var reservation = new Reservation
             {
-                Id = Guid.NewGuid(),
+                Id = reservationId,
                 BookId = request.BookId,
                 UserId = request.UserId,
                 Status = ReservationStatus.Pending,
                 CorrelationId = correlationId,
-                CreatedAt = DateTime.UtcNow
+                CreatedAt = now
             };
 
+            var evt = new ReservationCreatedEvent(
+                MessageId: messageId,
+                ReservationId: reservationId,
+                BookId: request.BookId,
+                UserId: request.UserId,
+                CorrelationId: correlationId,
+                CreatedAtUtc: now);
+
+            var outbox = new OutboxMessage
+            {
+                Id = messageId,
+                EventType = nameof(ReservationCreatedEvent),
+                Destination = workQueue,
+                RoutingKey = workQueue,
+                Payload = JsonSerializer.Serialize(evt, JsonOptions),
+                CorrelationId = correlationId,
+                CreatedAtUtc = now
+            };
+
+            await using var tx = await db.Database.BeginTransactionAsync();
             db.Reservations.Add(reservation);
+            db.OutboxMessages.Add(outbox);
             await db.SaveChangesAsync();
+            await tx.CommitAsync();
 
             logger.LogInformation(
-                "[CorrelationId: {CorrelationId}] Reservation {ReservationId} saved with status PENDING",
-                correlationId, reservation.Id);
+                "[CorrelationId: {CorrelationId}] Reservation {ReservationId} & OutboxMessage {OutboxId} committed atomically (Status=Pending)",
+                correlationId, reservation.Id, outbox.Id);
 
-            // Publish message vào RabbitMQ (sẽ nâng cấp lên Transactional Outbox ở Phase 2)
-            var evt = new ReservationCreatedEvent(
-                MessageId: Guid.NewGuid(),
-                ReservationId: reservation.Id,
-                BookId: reservation.BookId,
-                UserId: reservation.UserId,
-                CorrelationId: correlationId,
-                CreatedAtUtc: reservation.CreatedAt
-            );
+            // Đánh thức OutboxRelayService đẩy ngay sang RabbitMQ
+            outboxSignal.Notify();
 
-            var payload = System.Text.Json.JsonSerializer.Serialize(evt);
-            await publisher.PublishRawToQueueAsync(
-                Library.Contracts.Messaging.RabbitMqTopology.DefaultWorkQueue,
-                payload,
-                correlationId,
-                evt.MessageId.ToString("N"));
-
-            // Trả về 202 Accepted vì hệ thống tiếp nhận và xử lý bất đồng bộ
             var response = new ReservationStatusResponse(
                 reservation.Id,
                 reservation.Status,
-                "Yêu cầu đặt mượn đã được tiếp nhận và đưa vào hàng đợi xử lý bất đồng bộ."
-            );
+                "Yêu cầu đặt mượn đã được tiếp nhận (Transactional Outbox) và đưa vào hàng đợi xử lý bất đồng bộ.",
+                correlationId);
 
             return Results.Accepted($"/reservations/{reservation.Id}", response);
         })
         .WithName("CreateReservation")
-        .WithSummary("Gửi yêu cầu đặt mượn sách (bất đồng bộ qua RabbitMQ)")
+        .WithSummary("Gửi yêu cầu đặt mượn sách (bất đồng bộ qua Transactional Outbox & RabbitMQ)")
         .Produces<ReservationStatusResponse>(StatusCodes.Status202Accepted)
+        .Produces(StatusCodes.Status400BadRequest)
         .Produces(StatusCodes.Status404NotFound);
 
         // GET /reservations/{id} - Tra cứu trạng thái yêu cầu đặt mượn
@@ -128,75 +212,295 @@ public static class ReservationEndpoints
         .Produces<ReservationDto>(StatusCodes.Status200OK)
         .Produces(StatusCodes.Status404NotFound);
 
-        // PUT /reservations/{id}/borrow - Thủ thư xác nhận giao sách (Reserved -> Borrowed)
-        group.MapPut("/{id:guid}/borrow", async (Guid id, LibraryDbContext db, ILogger<Program> logger) =>
+        // PUT /reservations/{id}/cancel - Độc giả hủy đặt chỗ (Pending/Reserved -> Cancelled, hoàn kho nguyên tử nếu đang Reserved)
+        group.MapPut("/{id:guid}/cancel", async (
+            Guid id,
+            LibraryDbContext db,
+            IRabbitMqPublisher publisher,
+            HttpContext httpContext,
+            ILogger<Program> logger) =>
         {
-            logger.LogInformation("Handling PUT /reservations/{Id}/borrow", id);
+            var correlationId = httpContext.Items[CorrelationIdMiddleware.HeaderKey]?.ToString();
+            logger.LogInformation("[CorrelationId: {CorrelationId}] Handling PUT /reservations/{Id}/cancel", correlationId, id);
 
-            var reservation = await db.Reservations.FindAsync(id);
-            if (reservation is null)
+            var current = await db.Reservations
+                .AsNoTracking()
+                .Include(r => r.Book)
+                .Include(r => r.User)
+                .FirstOrDefaultAsync(r => r.Id == id);
+
+            if (current is null)
             {
                 return Results.NotFound(new { message = $"Không tìm thấy yêu cầu đặt mượn: {id}" });
             }
 
-            if (reservation.Status != ReservationStatus.Reserved)
+            if (current.Status != ReservationStatus.Pending && current.Status != ReservationStatus.Reserved)
             {
                 return Results.BadRequest(new
                 {
-                    message = $"Chỉ có thể chuyển sang 'Borrowed' khi yêu cầu ở trạng thái 'Reserved'. Trạng thái hiện tại: {reservation.Status}"
+                    message = $"Chỉ có thể hủy yêu cầu ở trạng thái 'Pending' hoặc 'Reserved'. Trạng thái hiện tại: {current.Status}"
                 });
             }
 
-            reservation.Status = ReservationStatus.Borrowed;
-            reservation.BorrowedAt = DateTime.UtcNow;
-            await db.SaveChangesAsync();
+            var now = DateTime.UtcNow;
+            var expectedStatus = (int)current.Status;
+            var cancelledStatus = (int)ReservationStatus.Cancelled;
+
+            await using var tx = await db.Database.BeginTransactionAsync();
+
+            var updatedRows = await db.Database.ExecuteSqlInterpolatedAsync(
+                $@"UPDATE ""Reservations""
+                   SET ""Status"" = {cancelledStatus}, ""CancelledAt"" = {now}
+                   WHERE ""Id"" = {id} AND ""Status"" = {expectedStatus}");
+
+            if (updatedRows == 0)
+            {
+                await tx.RollbackAsync();
+                return Results.Conflict(new { message = "Trạng thái yêu cầu đã thay đổi đồng thời. Vui lòng thử lại." });
+            }
+
+            if (current.Status == ReservationStatus.Reserved)
+            {
+                await db.Database.ExecuteSqlInterpolatedAsync(
+                    $@"UPDATE ""Books""
+                       SET ""AvailableCopies"" = CASE
+                           WHEN ""AvailableCopies"" + 1 > ""TotalCopies"" THEN ""TotalCopies""
+                           ELSE ""AvailableCopies"" + 1
+                       END,
+                       ""UpdatedAt"" = {now}
+                       WHERE ""Id"" = {current.BookId}");
+            }
+
+            await tx.CommitAsync();
+
+            var availableAfter = await db.Books
+                .AsNoTracking()
+                .Where(b => b.Id == current.BookId)
+                .Select(b => (int?)b.AvailableCopies)
+                .FirstOrDefaultAsync();
+
+            var domainEvt = new ReservationDomainEvent(
+                EventId: Guid.NewGuid(),
+                EventType: "ReservationCancelled",
+                RoutingKey: "reservation.cancelled",
+                ReservationId: current.Id,
+                BookId: current.BookId,
+                BookTitle: current.Book?.Title,
+                UserId: current.UserId,
+                UserName: current.User?.FullName,
+                Status: ReservationStatus.Cancelled,
+                RejectReason: null,
+                AvailableCopies: availableAfter,
+                Actor: current.User?.FullName ?? "Reader",
+                Summary: $"Độc giả hủy yêu cầu đặt sách '{current.Book?.Title}'.",
+                CorrelationId: correlationId ?? current.CorrelationId,
+                OccurredAtUtc: now);
+
+            await publisher.PublishDomainEventAsync(domainEvt);
+
+            return Results.Ok(new ReservationStatusResponse(
+                id,
+                ReservationStatus.Cancelled,
+                "Đã hủy yêu cầu đặt mượn thành công.",
+                correlationId ?? current.CorrelationId));
+        })
+        .WithName("CancelReservation")
+        .WithSummary("Độc giả hủy yêu cầu đặt mượn (hoàn lại bản khả dụng nếu đã giữ chỗ)")
+        .Produces<ReservationStatusResponse>(StatusCodes.Status200OK)
+        .Produces(StatusCodes.Status400BadRequest)
+        .Produces(StatusCodes.Status404NotFound)
+        .Produces(StatusCodes.Status409Conflict);
+
+        // PUT /reservations/{id}/borrow - Thủ thư xác nhận giao sách (Reserved -> Borrowed)
+        group.MapPut("/{id:guid}/borrow", async (
+            Guid id,
+            LibraryDbContext db,
+            IRabbitMqPublisher publisher,
+            HttpContext httpContext,
+            ILogger<Program> logger) =>
+        {
+            var correlationId = httpContext.Items[CorrelationIdMiddleware.HeaderKey]?.ToString();
+            logger.LogInformation("[CorrelationId: {CorrelationId}] Handling PUT /reservations/{Id}/borrow", correlationId, id);
+
+            var current = await db.Reservations
+                .AsNoTracking()
+                .Include(r => r.Book)
+                .Include(r => r.User)
+                .FirstOrDefaultAsync(r => r.Id == id);
+
+            if (current is null)
+            {
+                return Results.NotFound(new { message = $"Không tìm thấy yêu cầu đặt mượn: {id}" });
+            }
+
+            if (current.Status != ReservationStatus.Reserved)
+            {
+                return Results.BadRequest(new
+                {
+                    message = $"Chỉ có thể chuyển sang 'Borrowed' khi yêu cầu ở trạng thái 'Reserved'. Trạng thái hiện tại: {current.Status}"
+                });
+            }
+
+            var now = DateTime.UtcNow;
+            if (current.ExpiresAt.HasValue && current.ExpiresAt.Value < now)
+            {
+                return Results.BadRequest(new { message = "Yêu cầu giữ chỗ đã hết hạn, không thể giao sách." });
+            }
+
+            var reservedStatus = (int)ReservationStatus.Reserved;
+            var borrowedStatus = (int)ReservationStatus.Borrowed;
+
+            await using var tx = await db.Database.BeginTransactionAsync();
+            var updatedRows = await db.Database.ExecuteSqlInterpolatedAsync(
+                $@"UPDATE ""Reservations""
+                   SET ""Status"" = {borrowedStatus}, ""BorrowedAt"" = {now}
+                   WHERE ""Id"" = {id} AND ""Status"" = {reservedStatus}");
+
+            if (updatedRows == 0)
+            {
+                await tx.RollbackAsync();
+                return Results.Conflict(new { message = "Trạng thái yêu cầu đã thay đổi đồng thời." });
+            }
+
+            await tx.CommitAsync();
+
+            var availableAfter = await db.Books
+                .AsNoTracking()
+                .Where(b => b.Id == current.BookId)
+                .Select(b => (int?)b.AvailableCopies)
+                .FirstOrDefaultAsync();
+
+            var domainEvt = new ReservationDomainEvent(
+                EventId: Guid.NewGuid(),
+                EventType: "ReservationBorrowed",
+                RoutingKey: "reservation.borrowed",
+                ReservationId: current.Id,
+                BookId: current.BookId,
+                BookTitle: current.Book?.Title,
+                UserId: current.UserId,
+                UserName: current.User?.FullName,
+                Status: ReservationStatus.Borrowed,
+                RejectReason: null,
+                AvailableCopies: availableAfter,
+                Actor: httpContext.User.Identity?.Name ?? "Librarian",
+                Summary: $"Thủ thư xác nhận giao sách '{current.Book?.Title}' cho {current.User?.FullName}.",
+                CorrelationId: correlationId ?? current.CorrelationId,
+                OccurredAtUtc: now);
+
+            await publisher.PublishDomainEventAsync(domainEvt);
 
             logger.LogInformation("Reservation {Id} updated to BORROWED", id);
-            return Results.Ok(new ReservationStatusResponse(reservation.Id, reservation.Status, "Đã giao sách cho độc giả thành công."));
+            return Results.Ok(new ReservationStatusResponse(
+                id,
+                ReservationStatus.Borrowed,
+                "Đã giao sách cho độc giả thành công.",
+                correlationId ?? current.CorrelationId));
         })
+        .RequireAuthorization(LibrarianAuthConstants.PolicyName)
         .WithName("BorrowReservation")
         .WithSummary("Thủ thư xác nhận giao sách cho độc giả (Reserved -> Borrowed)")
         .Produces<ReservationStatusResponse>(StatusCodes.Status200OK)
         .Produces(StatusCodes.Status400BadRequest)
+        .Produces(StatusCodes.Status401Unauthorized)
         .Produces(StatusCodes.Status404NotFound);
 
-        // PUT /reservations/{id}/return - Độc giả trả sách (Borrowed -> Returned, hoàn lại AvailableCopies)
-        group.MapPut("/{id:guid}/return", async (Guid id, LibraryDbContext db, ILogger<Program> logger) =>
+        // PUT /reservations/{id}/return - Độc giả trả sách (Atomic SQL chống Lost Update - Vá BUG-06)
+        group.MapPut("/{id:guid}/return", async (
+            Guid id,
+            LibraryDbContext db,
+            IRabbitMqPublisher publisher,
+            HttpContext httpContext,
+            ILogger<Program> logger) =>
         {
-            logger.LogInformation("Handling PUT /reservations/{Id}/return", id);
+            var correlationId = httpContext.Items[CorrelationIdMiddleware.HeaderKey]?.ToString();
+            logger.LogInformation("[CorrelationId: {CorrelationId}] Handling PUT /reservations/{Id}/return", correlationId, id);
 
-            var reservation = await db.Reservations.Include(r => r.Book).FirstOrDefaultAsync(r => r.Id == id);
-            if (reservation is null)
+            var current = await db.Reservations
+                .AsNoTracking()
+                .Include(r => r.Book)
+                .Include(r => r.User)
+                .FirstOrDefaultAsync(r => r.Id == id);
+
+            if (current is null)
             {
                 return Results.NotFound(new { message = $"Không tìm thấy yêu cầu đặt mượn: {id}" });
             }
 
-            if (reservation.Status != ReservationStatus.Borrowed)
+            if (current.Status != ReservationStatus.Borrowed)
             {
                 return Results.BadRequest(new
                 {
-                    message = $"Chỉ có thể chuyển sang 'Returned' khi yêu cầu ở trạng thái 'Borrowed'. Trạng thái hiện tại: {reservation.Status}"
+                    message = $"Chỉ có thể chuyển sang 'Returned' khi yêu cầu ở trạng thái 'Borrowed'. Trạng thái hiện tại: {current.Status}"
                 });
             }
 
-            reservation.Status = ReservationStatus.Returned;
-            reservation.ReturnedAt = DateTime.UtcNow;
+            var now = DateTime.UtcNow;
+            var borrowedStatus = (int)ReservationStatus.Borrowed;
+            var returnedStatus = (int)ReservationStatus.Returned;
 
-            // Hoàn lại 1 bản sách khả dụng
-            if (reservation.Book is not null)
+            await using var tx = await db.Database.BeginTransactionAsync();
+
+            var updatedRows = await db.Database.ExecuteSqlInterpolatedAsync(
+                $@"UPDATE ""Reservations""
+                   SET ""Status"" = {returnedStatus}, ""ReturnedAt"" = {now}
+                   WHERE ""Id"" = {id} AND ""Status"" = {borrowedStatus}");
+
+            if (updatedRows == 0)
             {
-                reservation.Book.AvailableCopies = Math.Min(reservation.Book.TotalCopies, reservation.Book.AvailableCopies + 1);
+                await tx.RollbackAsync();
+                return Results.Conflict(new { message = "Yêu cầu này đã được hoàn trả hoặc thay đổi trạng thái." });
             }
 
-            await db.SaveChangesAsync();
+            // Atomic SQL Update hoàn kho chống Lost Update khi chạy song song với Worker
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $@"UPDATE ""Books""
+                   SET ""AvailableCopies"" = CASE
+                       WHEN ""AvailableCopies"" + 1 > ""TotalCopies"" THEN ""TotalCopies""
+                       ELSE ""AvailableCopies"" + 1
+                   END,
+                   ""UpdatedAt"" = {now}
+                   WHERE ""Id"" = {current.BookId}");
 
-            logger.LogInformation("Reservation {Id} updated to RETURNED. Book {BookId} AvailableCopies increased.", id, reservation.BookId);
-            return Results.Ok(new ReservationStatusResponse(reservation.Id, reservation.Status, "Đã ghi nhận trả sách và cập nhật số bản khả dụng."));
+            await tx.CommitAsync();
+
+            var availableAfter = await db.Books
+                .AsNoTracking()
+                .Where(b => b.Id == current.BookId)
+                .Select(b => (int?)b.AvailableCopies)
+                .FirstOrDefaultAsync();
+
+            var domainEvt = new ReservationDomainEvent(
+                EventId: Guid.NewGuid(),
+                EventType: "ReservationReturned",
+                RoutingKey: "reservation.returned",
+                ReservationId: current.Id,
+                BookId: current.BookId,
+                BookTitle: current.Book?.Title,
+                UserId: current.UserId,
+                UserName: current.User?.FullName,
+                Status: ReservationStatus.Returned,
+                RejectReason: null,
+                AvailableCopies: availableAfter,
+                Actor: httpContext.User.Identity?.Name ?? "Librarian",
+                Summary: $"Thủ thư ghi nhận trả sách '{current.Book?.Title}' từ {current.User?.FullName}.",
+                CorrelationId: correlationId ?? current.CorrelationId,
+                OccurredAtUtc: now);
+
+            await publisher.PublishDomainEventAsync(domainEvt);
+
+            logger.LogInformation("Reservation {Id} updated to RETURNED. Book {BookId} AvailableCopies={Available}.", id, current.BookId, availableAfter);
+            return Results.Ok(new ReservationStatusResponse(
+                id,
+                ReservationStatus.Returned,
+                "Đã ghi nhận trả sách và hoàn lại số bản khả dụng nguyên tử.",
+                correlationId ?? current.CorrelationId));
         })
+        .RequireAuthorization(LibrarianAuthConstants.PolicyName)
         .WithName("ReturnReservation")
-        .WithSummary("Độc giả trả sách (Borrowed -> Returned, hoàn lại số bản khả dụng)")
+        .WithSummary("Thủ thư ghi nhận trả sách (Borrowed -> Returned, hoàn kho nguyên tử)")
         .Produces<ReservationStatusResponse>(StatusCodes.Status200OK)
         .Produces(StatusCodes.Status400BadRequest)
+        .Produces(StatusCodes.Status401Unauthorized)
         .Produces(StatusCodes.Status404NotFound);
 
         return group;
@@ -204,8 +508,32 @@ public static class ReservationEndpoints
 
     public static RouteGroupBuilder MapUserEndpoints(this RouteGroupBuilder group)
     {
-        // GET /users/{userId}/reservations - Tra cứu danh sách sách đang mượn hoặc đã đặt của một người dùng
-        group.MapGet("/{userId:guid}/reservations", async (Guid userId, LibraryDbContext db, ILogger<Program> logger) =>
+        // GET /users - Danh sách độc giả động
+        group.MapGet("/", async (LibraryDbContext db, string? role) =>
+        {
+            var query = db.Users.AsNoTracking().AsQueryable();
+            if (!string.IsNullOrWhiteSpace(role))
+            {
+                query = query.Where(u => u.Role == role);
+            }
+
+            var users = await query
+                .OrderBy(u => u.StudentCode)
+                .Select(u => new UserDto(u.Id, u.FullName, u.Email, u.StudentCode, u.Role))
+                .ToListAsync();
+
+            return Results.Ok(users);
+        })
+        .WithName("GetUsers")
+        .WithSummary("Tra cứu danh sách người dùng / độc giả trong hệ thống")
+        .Produces<List<UserDto>>(StatusCodes.Status200OK);
+
+        // GET /users/{userId}/reservations - Tra cứu danh sách sách đang mượn hoặc đã đặt của 1 người dùng
+        group.MapGet("/{userId:guid}/reservations", async (
+            Guid userId,
+            ReservationStatus? status,
+            LibraryDbContext db,
+            ILogger<Program> logger) =>
         {
             logger.LogInformation("Handling GET /users/{UserId}/reservations", userId);
 
@@ -215,11 +543,18 @@ public static class ReservationEndpoints
                 return Results.NotFound(new { message = $"Không tìm thấy người dùng với mã: {userId}" });
             }
 
-            var list = await db.Reservations
+            var query = db.Reservations
                 .AsNoTracking()
                 .Include(r => r.Book)
                 .Include(r => r.User)
-                .Where(r => r.UserId == userId)
+                .Where(r => r.UserId == userId);
+
+            if (status.HasValue)
+            {
+                query = query.Where(r => r.Status == status.Value);
+            }
+
+            var list = await query
                 .OrderByDescending(r => r.CreatedAt)
                 .Select(r => new ReservationDto(
                     r.Id,
