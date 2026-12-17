@@ -1,5 +1,7 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Library.Contracts.DTOs;
+using Library.Contracts.Enums;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 
@@ -7,8 +9,11 @@ namespace Library.WebClient.Pages;
 
 public class UserReservationsModel : PageModel
 {
-    public static readonly Guid SeedUser1Id = Guid.Parse("11111111-1111-1111-1111-111111111111");
-    public static readonly Guid SeedUser2Id = Guid.Parse("22222222-2222-2222-2222-222222222222");
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true,
+        Converters = { new JsonStringEnumConverter() }
+    };
 
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ILogger<UserReservationsModel> _logger;
@@ -19,31 +24,50 @@ public class UserReservationsModel : PageModel
         _logger = logger;
     }
 
-    [BindProperty(SupportsGet = true)]
-    public Guid SelectedUserId { get; set; } = SeedUser1Id;
-
+    public List<UserDto> Readers { get; set; } = new();
     public List<ReservationDto> UserReservations { get; set; } = new();
 
-    public string UserName { get; set; } = "Nguyễn Văn An";
+    [BindProperty(SupportsGet = true)]
+    public Guid? SelectedUserId { get; set; }
+
+    [BindProperty(SupportsGet = true)]
+    public bool OnlyActive { get; set; }
+
+    public string SelectedUserDisplay { get; set; } = "Chưa chọn độc giả";
 
     public async Task OnGetAsync()
     {
         try
         {
             var client = _httpClientFactory.CreateClient("LibraryApi");
-            var url = $"/users/{SelectedUserId}/reservations";
+            var usersRes = await client.GetAsync("/users?role=Reader");
+            if (usersRes.IsSuccessStatusCode)
+            {
+                var uJson = await usersRes.Content.ReadAsStringAsync();
+                Readers = JsonSerializer.Deserialize<List<UserDto>>(uJson, JsonOptions) ?? new();
+            }
 
-            var response = await client.GetAsync(url);
+            if (Readers.Count == 0)
+            {
+                return;
+            }
+
+            var targetUser = SelectedUserId.HasValue
+                ? Readers.FirstOrDefault(u => u.Id == SelectedUserId.Value) ?? Readers[0]
+                : Readers[0];
+
+            SelectedUserId = targetUser.Id;
+            SelectedUserDisplay = $"{targetUser.FullName} ({targetUser.StudentCode})";
+
+            var response = await client.GetAsync($"/users/{targetUser.Id}/reservations");
             if (response.IsSuccessStatusCode)
             {
                 var json = await response.Content.ReadAsStringAsync();
-                UserReservations = JsonSerializer.Deserialize<List<ReservationDto>>(json, new JsonSerializerOptions
-                {
-                    PropertyNameCaseInsensitive = true
-                }) ?? new();
+                var all = JsonSerializer.Deserialize<List<ReservationDto>>(json, JsonOptions) ?? new();
+                UserReservations = OnlyActive
+                    ? all.Where(r => r.Status is ReservationStatus.Pending or ReservationStatus.Reserved or ReservationStatus.Borrowed).ToList()
+                    : all;
             }
-
-            UserName = SelectedUserId == SeedUser1Id ? "Nguyễn Văn An (B22DCCN001)" : "Trần Thị Bình (B22DCCN002)";
         }
         catch (Exception ex)
         {

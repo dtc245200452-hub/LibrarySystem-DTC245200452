@@ -9,14 +9,14 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
     ports:
-      - "5432:5432"
+      - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-librarydb}"]
       interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
     networks:
       - library-net
 
@@ -29,17 +29,17 @@ services:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-guest}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-guest}
     ports:
-      - "5672:5672"      # AMQP protocol
-      - "15672:15672"    # Web Management UI
+      - "${RABBITMQ_PORT:-5672}:5672"
+      - "${RABBITMQ_MGMT_PORT:-15672}:15672"
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 10s
-      timeout: 10s
-      retries: 5
+      timeout: 5s
+      retries: 10
     networks:
       - library-net
 
-  # 3. ASP.NET Core Minimal API (Library API)
+  # 3. ASP.NET Core Minimal API + Outbox Relay + SignalR Hub (Library API)
   library-api:
     build:
       context: .
@@ -47,7 +47,7 @@ services:
     container_name: library-api
     restart: always
     ports:
-      - "5000:8080"
+      - "${API_PORT:-5000}:8080"
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       ConnectionStrings__DefaultConnection: "Host=postgres;Port=5432;Database=${POSTGRES_DB:-librarydb};Username=${POSTGRES_USER:-postgres};Password=${POSTGRES_PASSWORD:-postgres}"
@@ -55,16 +55,26 @@ services:
       RabbitMQ__Port: 5672
       RabbitMQ__UserName: ${RABBITMQ_USER:-guest}
       RabbitMQ__Password: ${RABBITMQ_PASSWORD:-guest}
-      RabbitMQ__QueueName: book-reservations
+      RabbitMQ__QueueName: ${RABBITMQ_QUEUE:-book-reservations}
+      Auth__LibrarianUsername: ${LIBRARIAN_USERNAME:-librarian}
+      Auth__LibrarianPassword: ${LIBRARIAN_PASSWORD:-Librarian@2026}
+      Auth__LibrarianApiKey: ${LIBRARIAN_API_KEY:-ictu-de20-librarian-key-2026}
+      Auth__JwtSecret: ${JWT_SECRET:-ICTU-PTUDPT-De20-Library-Jwt-Secret-Key-2026-Must-Be-Long-Enough!}
     depends_on:
       postgres:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080 && printf \"GET /healthz HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n\" >&3 && grep -q \"200 OK\" <&3'"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
     networks:
       - library-net
 
-  # 4. RabbitMQ Consumer Worker (Reservation Worker)
+  # 4. RabbitMQ Consumer Worker + Expiration Sweeper + Audit Subscriber
   reservation-worker:
     build:
       context: .
@@ -78,16 +88,22 @@ services:
       RabbitMQ__Port: 5672
       RabbitMQ__UserName: ${RABBITMQ_USER:-guest}
       RabbitMQ__Password: ${RABBITMQ_PASSWORD:-guest}
-      RabbitMQ__QueueName: book-reservations
+      RabbitMQ__QueueName: ${RABBITMQ_QUEUE:-book-reservations}
+      RabbitMQ__MaxRetryCount: ${RABBITMQ_MAX_RETRY:-3}
+      Reservation__HoldDurationSeconds: ${RESERVATION_HOLD_SECONDS:-1800}
+      Reservation__ExpirationSweepSeconds: ${RESERVATION_SWEEP_SECONDS:-15}
+      Reservation__MaxActiveBooksPerUser: ${RESERVATION_MAX_ACTIVE:-5}
     depends_on:
       postgres:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
+      library-api:
+        condition: service_healthy
     networks:
       - library-net
 
-  # 5. Web Client (Giao diện người dùng Razor Pages)
+  # 5. Web Client (Razor Pages + SignalR Realtime)
   web-client:
     build:
       context: .
@@ -95,12 +111,21 @@ services:
     container_name: library-web-client
     restart: always
     ports:
-      - "5001:8080"
+      - "${WEB_PORT:-5001}:8080"
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       ApiBaseUrl: "http://library-api:8080"
+      PublicApiBaseUrl: "http://localhost:${API_PORT:-5000}"
+      Auth__LibrarianApiKey: ${LIBRARIAN_API_KEY:-ictu-de20-librarian-key-2026}
     depends_on:
-      - library-api
+      library-api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080 && printf \"GET /healthz HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n\" >&3 && grep -q \"200 OK\" <&3'"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
     networks:
       - library-net
 

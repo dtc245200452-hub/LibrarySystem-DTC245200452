@@ -1,0 +1,109 @@
+@page
+@model SystemMonitorModel
+@{
+    ViewData["Title"] = "Giám Sát Hệ Thống & Audit";
+}
+
+<div class="d-flex justify-content-between align-items-center mb-4">
+    <div>
+        <h2 class="fw-bold mb-1"><i class="bi bi-activity text-primary me-2"></i>Giám Sát Hệ Thống Phân Tán & Nhật Ký Audit</h2>
+        <p class="text-muted mb-0">Quan sát Health Check (`/healthz`), Outbox Backlog, thống kê kho và luồng sự kiện Pub/Sub (`library.events`).</p>
+    </div>
+    <a asp-page="/SystemMonitor" class="btn btn-outline-primary">
+        <i class="bi bi-arrow-clockwise me-1"></i>Làm Mới Dữ Liệu
+    </a>
+</div>
+
+<!-- Health Cards -->
+<div class="row g-3 mb-4">
+    <div class="col-md-4">
+        <div class="card h-100">
+            <div class="card-body">
+                <div class="text-muted small mb-1">Trạng Thái Tổng Thể (`/healthz`)</div>
+                <div class="fs-4 fw-bold @(Model.OverallHealth == "Healthy" ? "text-success" : "text-danger")">
+                    <i class="bi @(Model.OverallHealth == "Healthy" ? "bi-check-circle-fill" : "bi-exclamation-triangle-fill") me-1"></i>
+                    @Model.OverallHealth
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-4">
+        <div class="card h-100">
+            <div class="card-body">
+                <div class="text-muted small mb-1">Kho Sách Khả Dụng</div>
+                <div class="fs-4 fw-bold text-primary">
+                    @(Model.Stats?.AvailableCopies ?? 0) / @(Model.Stats?.TotalCopies ?? 0) bản
+                    <span class="fs-6 text-muted fw-normal">(@(Model.Stats?.TotalBooks ?? 0) đầu sách)</span>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-4">
+        <div class="card h-100">
+            <div class="card-body">
+                <div class="text-muted small mb-1">Outbox Backlog & Audit Events</div>
+                <div class="fs-4 fw-bold text-dark">
+                    <span class="@((Model.Stats?.PendingOutboxMessages ?? 0) > 0 ? "text-warning" : "text-success")">
+                        @(Model.Stats?.PendingOutboxMessages ?? 0) Outbox chờ
+                    </span>
+                    <span class="fs-6 text-muted fw-normal ms-2">| @(Model.Stats?.TotalAuditLogs ?? 0) Audit logs</span>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Health JSON Breakdown -->
+<div class="card mb-4">
+    <div class="card-header bg-white py-3 fw-bold">
+        <i class="bi bi-heart-pulse text-danger me-2"></i>Chi Tiết Thành Phần Health Check
+    </div>
+    <div class="card-body">
+        <pre class="bg-dark text-light p-3 rounded mb-0 small font-mono" style="max-height: 260px; overflow: auto;">@Model.RawHealthJson</pre>
+    </div>
+</div>
+
+<!-- Audit Logs Table -->
+<div class="card">
+    <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+        <span class="fw-bold"><i class="bi bi-journal-text text-primary me-2"></i>Luồng Sự Kiện Audit (`AuditEventSubscriber` ← `library.events.audit`)</span>
+        <span class="badge bg-light text-dark border">@Model.AuditLogs.Count sự kiện gần nhất</span>
+    </div>
+    <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0 small">
+            <thead class="table-light">
+                <tr>
+                    <th>Thời Điểm</th>
+                    <th>Sự Kiện & Routing Key</th>
+                    <th>Tác Nhân</th>
+                    <th>Nội Dung</th>
+                    <th>Correlation ID</th>
+                </tr>
+            </thead>
+            <tbody>
+                @if (Model.AuditLogs.Count == 0)
+                {
+                    <tr>
+                        <td colspan="5" class="text-center py-4 text-muted">Chưa có sự kiện Audit nào được ghi nhận.</td>
+                    </tr>
+                }
+                else
+                {
+                    @foreach (var log in Model.AuditLogs)
+                    {
+                        <tr>
+                            <td class="text-muted font-mono">@log.OccurredAtUtc.ToLocalTime().ToString("HH:mm:ss dd/MM")</td>
+                            <td>
+                                <span class="badge bg-primary-subtle text-primary border border-primary-subtle">@log.EventType</span>
+                                <div class="font-mono text-muted mt-1">@log.RoutingKey</div>
+                            </td>
+                            <td>@log.Actor</td>
+                            <td>@log.Summary</td>
+                            <td class="font-mono text-muted">@(log.CorrelationId ?? "—")</td>
+                        </tr>
+                    }
+                }
+            </tbody>
+        </table>
+    </div>
+</div>

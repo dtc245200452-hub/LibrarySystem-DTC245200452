@@ -1,9 +1,7 @@
 var builder = WebApplication.CreateBuilder(args);
 
-// Add services to the container
 builder.Services.AddRazorPages();
 
-// Configure HttpClient to call Library.Api
 var apiBaseUrl = builder.Configuration["ApiBaseUrl"] ?? "http://localhost:5000";
 builder.Services.AddHttpClient("LibraryApi", client =>
 {
@@ -21,6 +19,7 @@ if (!app.Environment.IsDevelopment())
 app.UseStaticFiles();
 app.UseRouting();
 
+app.MapGet("/healthz", () => Results.Ok(new { status = "Healthy", service = "Library.WebClient", timestampUtc = DateTime.UtcNow }));
 app.MapRazorPages();
 
 app.Run();

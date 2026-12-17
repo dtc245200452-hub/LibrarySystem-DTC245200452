@@ -1,67 +1,192 @@
+@inject IConfiguration Config
+@{
+    var publicApiUrl = Config["PublicApiBaseUrl"] ?? "http://localhost:5000";
+    var currentPath = Context.Request.Path.Value ?? "/";
+}
 <!DOCTYPE html>
 <html lang="vi">
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>@ViewData["Title"] - Thư Viện Phân Tán</title>
-    <!-- Bootstrap 5 CSS -->
+    <title>@ViewData["Title"] - Thư Viện Phân Tán ICTU</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
     <style>
-        body { background-color: #f8f9fa; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
-        .navbar-brand { font-weight: 700; letter-spacing: 0.5px; }
-        .card { border-radius: 10px; border: 1px solid #e9ecef; box-shadow: 0 2px 4px rgba(0,0,0,0.02); }
-        .badge-pending { background-color: #ffc107; color: #212529; }
-        .badge-reserved { background-color: #198754; color: #fff; }
-        .badge-rejected { background-color: #dc3545; color: #fff; }
-        .badge-borrowed { background-color: #0d6efd; color: #fff; }
-        .badge-returned { background-color: #6c757d; color: #fff; }
+        :root {
+            --bg-surface: #f4f6fb;
+            --brand-navy: #0f172a;
+            --brand-indigo: #4f46e5;
+            --brand-emerald: #059669;
+            --card-border: #e2e8f0;
+        }
+        body {
+            background-color: var(--bg-surface);
+            font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+            color: #1e293b;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+        }
+        code, .font-mono { font-family: 'JetBrains Mono', monospace; }
+        .navbar-custom {
+            background: linear-gradient(135deg, #0f172a 0%, #1e1b4b 100%);
+            border-bottom: 1px solid rgba(255,255,255,0.08);
+        }
+        .navbar-brand { font-weight: 800; letter-spacing: -0.3px; }
+        .nav-link { font-weight: 500; border-radius: 8px; padding: 0.45rem 0.85rem !important; transition: all 0.18s ease; }
+        .nav-link:hover, .nav-link.active { background: rgba(255,255,255,0.12); color: #fff !important; }
+        .card {
+            border-radius: 14px;
+            border: 1px solid var(--card-border);
+            box-shadow: 0 4px 14px rgba(15, 23, 42, 0.04);
+        }
+        .status-badge { font-weight: 600; font-size: 0.78rem; padding: 0.35rem 0.7rem; border-radius: 999px; }
+        .badge-pending   { background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; }
+        .badge-reserved  { background: #d1fae5; color: #065f46; border: 1px solid #6ee7b7; }
+        .badge-rejected  { background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; }
+        .badge-borrowed  { background: #dbeafe; color: #1e40af; border: 1px solid #93c5fd; }
+        .badge-returned  { background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; }
+        .badge-cancelled { background: #f3e8ff; color: #6b21a8; border: 1px solid #d8b4fe; }
+        .badge-expired   { background: #ffedd5; color: #9a3412; border: 1px solid #fdba74; }
+        .live-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 6px; }
+        .live-dot.connected { background: #10b981; box-shadow: 0 0 0 3px rgba(16,185,129,0.28); }
+        .live-dot.connecting { background: #f59e0b; }
+        .live-dot.disconnected { background: #ef4444; }
+        .row-flash { animation: flashRow 1.8s ease-out; }
+        @@keyframes flashRow {
+            0% { background-color: rgba(79, 70, 229, 0.16); }
+            100% { background-color: transparent; }
+        }
     </style>
 </head>
 <body>
     <header>
-        <nav class="navbar navbar-expand-lg navbar-dark bg-dark shadow-sm">
+        <nav class="navbar navbar-expand-lg navbar-dark navbar-custom shadow-sm">
             <div class="container">
-                <a class="navbar-brand" asp-page="/Index">
-                    <i class="bi bi-book-half text-warning me-2"></i>Thư Viện Phân Tán
+                <a class="navbar-brand d-flex align-items-center" asp-page="/Index">
+                    <i class="bi bi-book-half text-warning me-2 fs-4"></i>
+                    <span>ICTU Library <span class="fw-normal text-white-50">Distributed</span></span>
                 </a>
                 <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav">
                     <span class="navbar-toggler-icon"></span>
                 </button>
                 <div class="collapse navbar-collapse" id="navbarNav">
-                    <ul class="navbar-nav me-auto">
+                    <ul class="navbar-nav me-auto gap-1 ms-lg-3">
                         <li class="nav-item">
-                            <a class="nav-link" asp-page="/Index"><i class="bi bi-search me-1"></i>Tra Cứu Sách</a>
+                            <a class="nav-link @(currentPath == "/" || currentPath.StartsWith("/Index", StringComparison.OrdinalIgnoreCase) ? "active" : "")" asp-page="/Index">
+                                <i class="bi bi-journals me-1"></i>Kho Sách
+                            </a>
                         </li>
                         <li class="nav-item">
-                            <a class="nav-link" asp-page="/Reservations"><i class="bi bi-card-checklist me-1"></i>Quản Lý Đặt Mượn</a>
+                            <a class="nav-link @(currentPath.StartsWith("/Reservations", StringComparison.OrdinalIgnoreCase) ? "active" : "")" asp-page="/Reservations">
+                                <i class="bi bi-card-checklist me-1"></i>Đặt Mượn Realtime
+                            </a>
                         </li>
                         <li class="nav-item">
-                            <a class="nav-link" asp-page="/UserReservations"><i class="bi bi-person-lines-fill me-1"></i>Lịch Sử Độc Giả</a>
+                            <a class="nav-link @(currentPath.StartsWith("/UserReservations", StringComparison.OrdinalIgnoreCase) ? "active" : "")" asp-page="/UserReservations">
+                                <i class="bi bi-person-lines-fill me-1"></i>Lịch Sử Độc Giả
+                            </a>
+                        </li>
+                        <li class="nav-item">
+                            <a class="nav-link @(currentPath.StartsWith("/SystemMonitor", StringComparison.OrdinalIgnoreCase) ? "active" : "")" asp-page="/SystemMonitor">
+                                <i class="bi bi-activity me-1"></i>Giám Sát & Audit
+                            </a>
                         </li>
                     </ul>
-                    <span class="navbar-text small text-white-50">
-                        <span class="badge bg-success me-1">RabbitMQ</span>
-                        <span class="badge bg-primary me-1">Minimal API</span>
-                        <span class="badge bg-info text-dark">Docker</span>
-                    </span>
+                    <div class="d-flex align-items-center gap-2">
+                        <span id="signalrStatusBadge" class="badge bg-dark border border-secondary px-3 py-2 fw-normal">
+                            <span id="signalrDot" class="live-dot connecting"></span>
+                            <span id="signalrStatusText">SignalR: Đang kết nối...</span>
+                        </span>
+                        <a href="@publicApiUrl/swagger" target="_blank" class="btn btn-sm btn-outline-light">
+                            <i class="bi bi-code-slash me-1"></i>Swagger
+                        </a>
+                    </div>
                 </div>
             </div>
         </nav>
     </header>
 
-    <main class="container py-4">
+    <main class="container py-4 flex-grow-1">
         @RenderBody()
     </main>
 
+    <!-- Live Realtime Toast Container -->
+    <div class="toast-container position-fixed bottom-0 end-0 p-3" id="liveToastContainer" style="z-index: 1090;"></div>
+
     <footer class="border-top py-3 text-center text-muted small bg-white mt-auto">
         <div class="container">
-            Đề tài 20: Hệ thống thư viện và đặt mượn sách phân tán — Học phần Phát triển ứng dụng phân tán (.NET 10 / RabbitMQ / Docker)
+            Đề tài 20: Hệ thống thư viện và đặt mượn sách phân tán — SVTH: Nguyễn Tuấn Đạt (DTC245200452 — CNTT K23C) — ICTU (.NET 10 / PostgreSQL / RabbitMQ / SignalR / Docker)
         </div>
     </footer>
 
-    <!-- Bootstrap 5 Bundle JS -->
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/microsoft-signalr/8.0.7/signalr.min.js"></script>
+    <script>
+        window.LIBRARY_PUBLIC_API = "@publicApiUrl";
+        (function initRealtimeSignalR() {
+            const dot = document.getElementById('signalrDot');
+            const txt = document.getElementById('signalrStatusText');
+
+            function setStatus(state, label) {
+                if (!dot || !txt) return;
+                dot.className = 'live-dot ' + state;
+                txt.textContent = label;
+            }
+
+            if (typeof signalR === 'undefined') {
+                setStatus('disconnected', 'SignalR: Offline');
+                return;
+            }
+
+            const connection = new signalR.HubConnectionBuilder()
+                .withUrl(window.LIBRARY_PUBLIC_API + "/hubs/reservations")
+                .withAutomaticReconnect([0, 2000, 5000, 10000])
+                .build();
+
+            connection.onreconnecting(() => setStatus('connecting', 'SignalR: Đang kết nối lại...'));
+            connection.onreconnected(() => setStatus('connected', 'SignalR: Live'));
+            connection.onclose(() => setStatus('disconnected', 'SignalR: Mất kết nối'));
+
+            connection.on("ReservationStatusChanged", function (evt) {
+                const container = document.getElementById('liveToastContainer');
+                if (container) {
+                    const id = 'toast-' + Date.now();
+                    const html = `
+                        <div id="${id}" class="toast align-items-center text-bg-dark border-0 shadow" role="alert">
+                            <div class="d-flex">
+                                <div class="toast-body">
+                                    <div class="fw-bold text-warning mb-1">
+                                        <i class="bi bi-broadcast me-1"></i>Cập nhật Realtime: ${evt.status}
+                                    </div>
+                                    <div class="small">${evt.bookTitle || evt.bookId} — ${evt.userName || ''}</div>
+                                    ${evt.rejectReason ? `<div class="small text-danger mt-1">${evt.rejectReason}</div>` : ''}
+                                </div>
+                                <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"></button>
+                            </div>
+                        </div>`;
+                    container.insertAdjacentHTML('beforeend', html);
+                    const el = document.getElementById(id);
+                    const t = new bootstrap.Toast(el, { delay: 5000 });
+                    t.show();
+                    el.addEventListener('hidden.bs.toast', () => el.remove());
+                }
+
+                window.dispatchEvent(new CustomEvent('library:reservationChanged', { detail: evt }));
+            });
+
+            connection.start()
+                .then(() => setStatus('connected', 'SignalR: Live'))
+                .catch(() => setStatus('disconnected', 'SignalR: Không kết nối được'));
+        })();
+
+        function copyText(text) {
+            navigator.clipboard?.writeText(text);
+        }
+    </script>
     @await RenderSectionAsync("Scripts", required: false)
 </body>
 </html>

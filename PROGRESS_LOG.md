@@ -39,3 +39,17 @@
 - **Tệp tạo mới / chỉnh sửa chính:**
   - `src/Library.Api/Auth/LibrarianAuth.cs`, `Hubs/ReservationHub.cs`, `Services/{OutboxSignal,OutboxRelayService,OutboxHealthCheck,RealtimeNotificationSubscriber}.cs`, `Endpoints/{BookEndpoints,ReservationEndpoints,SystemEndpoints}.cs`, `Program.cs`, `appsettings.json`
   - `src/Library.Worker/Services/{WorkerEventPublisher,ReservationProcessor}.cs`, `ReservationConsumer.cs`, `HoldExpirationSweeper.cs`, `AuditEventSubscriber.cs`, `Program.cs`, `appsettings.json`
+
+---
+
+## Phase 3 — Nâng cấp Giao diện `Library.WebClient` (Razor Pages + SignalR Realtime) & Tối ưu Docker Operations
+
+- **Trạng thái:** Hoàn thành (`dotnet build LibrarySystem.sln -c Release`: `Build succeeded. 0 Error(s)`).
+- **Ánh xạ yêu cầu đã đóng:**
+  - `BUG-07` (`CN-01`, `CN-08`, `MR-03`): Nâng cấp giao diện hiện đại (`Plus Jakarta Sans` + `JetBrains Mono`), bổ sung Modal xem chi tiết sách gọi `GET /books/{id}`, nạp động thể loại & danh sách độc giả ICTU (xóa sạch dữ liệu hardcode PTIT), sửa lỗi hiển thị sai trạng thái `Pending` trên `UserReservations.cshtml`, hiển thị & copy 1 chạm `X-Correlation-Id`.
+  - `ADR-06`: Tích hợp `@microsoft/signalr` cập nhật badge trạng thái, Toast thông báo và số bản khả dụng realtime không cần F5; bổ sung công tắc chuyển vai trò Độc giả / Thủ thư (`Cancel`, `Borrow`, `Return`, `AddBook`) và trang `SystemMonitor` hiển thị trực quan `/healthz`, `/stats`, `AuditLogs`.
+  - `ADR-05` (`KT-09`, `KT-10`, `KT-12`): Chuyển 3 `Dockerfile` sang chạy non-root (`USER $APP_UID`), tham số hóa toàn bộ cổng host trong `docker-compose.yml` & `.env.example` để tránh xung đột với `edusubmit-rabbitmq`, bổ sung `healthcheck` thực chất bằng `bash /dev/tcp` cho `library-api` và `web-client`.
+- **Tệp tạo mới / chỉnh sửa chính:**
+  - `src/Library.WebClient/{Program.cs,appsettings.json,appsettings.Development.json,Dockerfile}`
+  - `src/Library.WebClient/Pages/{Shared/_Layout.cshtml,Index.cshtml(.cs),Reservations.cshtml(.cs),UserReservations.cshtml(.cs),SystemMonitor.cshtml(.cs)}`
+  - `src/Library.Api/Dockerfile`, `src/Library.Worker/Dockerfile`, `docker-compose.yml`, `.env.example`
