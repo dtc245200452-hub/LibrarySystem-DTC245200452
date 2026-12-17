@@ -1,0 +1,46 @@
+@baseUrl = http://localhost:5000
+@apiKey = ictu-de20-librarian-key-2026
+@bookId = bbbbbbbb-0001-0000-0000-000000000001
+@userId = 11111111-1111-1111-1111-111111111111
+
+### 1. Health Check
+GET {{baseUrl}}/healthz
+
+### 2. Danh sách sách (API-01)
+GET {{baseUrl}}/books
+
+### 3. Chi tiết sách (API-02)
+GET {{baseUrl}}/books/{{bookId}}
+
+### 4. Danh sách độc giả ICTU
+GET {{baseUrl}}/users?role=Reader
+
+### 5. Gửi yêu cầu đặt mượn bất đồng bộ (API-03)
+POST {{baseUrl}}/reservations
+Content-Type: application/json
+X-Correlation-Id: demo-http-001
+
+{
+  "bookId": "{{bookId}}",
+  "userId": "{{userId}}"
+}
+
+### 6. Tra cứu lịch sử đặt mượn của độc giả Nguyễn Tuấn Đạt (API-05)
+GET {{baseUrl}}/users/{{userId}}/reservations
+
+### 7. Đăng nhập Thủ thư nhận JWT Bearer Token
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+  "username": "librarian",
+  "password": "Librarian@2026"
+}
+
+### 8. Thống kê hệ thống (Quyền Librarian)
+GET {{baseUrl}}/stats
+X-Api-Key: {{apiKey}}
+
+### 9. Nhật ký Audit phân tán (Quyền Librarian)
+GET {{baseUrl}}/audit-logs?limit=20
+X-Api-Key: {{apiKey}}

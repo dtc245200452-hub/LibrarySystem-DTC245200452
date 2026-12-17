@@ -53,3 +53,20 @@
   - `src/Library.WebClient/{Program.cs,appsettings.json,appsettings.Development.json,Dockerfile}`
   - `src/Library.WebClient/Pages/{Shared/_Layout.cshtml,Index.cshtml(.cs),Reservations.cshtml(.cs),UserReservations.cshtml(.cs),SystemMonitor.cshtml(.cs)}`
   - `src/Library.Api/Dockerfile`, `src/Library.Worker/Dockerfile`, `docker-compose.yml`, `.env.example`
+
+---
+
+## Phase 4 — Kiểm thử Tự động (`xUnit`), 6 Script PowerShell & Kiểm chứng Thực nghiệm trên Docker
+
+- **Trạng thái:** Hoàn thành 100% — Toàn bộ test tự động và 5 kịch bản thực nghiệm trên 5 container Docker đều PASS.
+- **Kết quả kiểm thử thực tế:**
+  1. **`dotnet test LibrarySystem.sln -c Release`:** `Passed! - Failed: 0, Passed: 9, Skipped: 0, Total: 9` (bao phủ Atomic Decrement, Idempotency `ProcessedMessages`, Out-of-Stock, Duplicate Book, Max 5 Books, Public Core APIs, String Enum JSON + Outbox, Composite Auth 401/JWT/ApiKey, State Machine Borrow/Return).
+  2. **Khởi chạy 5 container (`scripts\start-and-check.ps1`):** Tự động phát hiện `edusubmit-rabbitmq` đang chiếm cổng `5672`/`15672` (không can thiệp `edusubmit-rabbitmq`), ánh xạ `library-rabbitmq` sang `5673`/`15673` trong `.env`. Cả 5 container (`library-postgres`, `library-rabbitmq`, `library-api`, `library-reservation-worker`, `library-web-client`) đều `Up / Healthy`. Tất cả 5 trang WebClient trả `HTTP 200`.
+  3. **`TN1` (`scripts\test-system.ps1`):** PASS — `/healthz` `Healthy (4.6 ms)`, `POST /reservations` `202 Accepted` (`Pending`), Worker -> `Reserved` sau `1s`, chặn `401` khi thiếu Auth, giao sách bằng JWT (`Borrowed`), trả sách bằng `X-Api-Key` (`Returned`, kho `3/3`), hủy giữ chỗ (`Cancelled`, kho `3/3`), `AuditEventSubscriber` ghi đủ `5` sự kiện Audit theo `CorrelationId: tn1-952b63ab51`.
+  4. **`TN2` (`scripts\test-resilience.ps1`):** PASS — Dừng `reservation-worker`, gửi 3 đơn -> RabbitMQ `Ready = 3 | Unacked = 0` -> bật lại Worker -> xử lý xong cả 3 đơn sang `Reserved` trong `3s`.
+  5. **`TN3` (`scripts\test-dlq-retry.ps1`):** PASS — Bơm 1 Poison Message -> `book-reservations.dlq` tăng từ `0` lên `1`; đơn hợp lệ kế tiếp vẫn xử lý `Reserved` bình thường không bị tắc queue.
+  6. **`TN4` (`scripts\test-broker-outage.ps1`):** PASS — Dừng `library-rabbitmq` -> `/healthz` trả `503` -> `POST /reservations` vẫn trả **`202 Accepted`** với `pendingOutboxMessages = 1` -> bật lại `library-rabbitmq` -> `OutboxRelayService` tự đẩy bù và Worker xử lý thành `Reserved` ở giây thứ `7`.
+  7. **`Race Condition` (`scripts\test-race-condition.ps1`):** PASS — Bắn song song 5 luồng thật từ `DTC245200452..456` vào sách `The Pragmatic Programmer` (`1/1` bản) -> Đúng `1` đơn `Reserved` (`DTC245200454`), `4` đơn `Rejected`, kho `0/1` không bao giờ âm, sau đó tự động hoàn kho về `1/1`.
+- **Tệp tạo mới / chỉnh sửa:**
+  - `LibrarySystem.sln`, `tests/Library.Tests/{Library.Tests.csproj,ReservationProcessorTests.cs,ApiIntegrationAndAuthTests.cs}`
+  - `scripts/{start-and-check.ps1,test-system.ps1,test-resilience.ps1,test-dlq-retry.ps1,test-broker-outage.ps1,test-race-condition.ps1}`, `requests.http`

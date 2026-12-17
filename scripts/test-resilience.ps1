@@ -1,44 +1,86 @@
-﻿# Kịch bản kiểm thử Chịu lỗi & Phục hồi khi Worker dừng (Resilience / Fault Tolerance)
-# Yêu cầu T13 trong HUONG-DAN-CHUNG.md
+﻿# TN2: Kịch bản kiểm thử Chịu lỗi & Phục hồi khi Worker tạm dừng (Queue Accumulation -> Auto Recovery)
+# Usage: powershell -ExecutionPolicy Bypass -File scripts\test-resilience.ps1
 
-Write-Host "==========================================================" -ForegroundColor Cyan
-Write-Host "   KIỂM THỬ KHẢ NĂNG CHỊU LỖI & PHỤC HỒI (RESILIENCE)" -ForegroundColor Cyan
-Write-Host "==========================================================" -ForegroundColor Cyan
+$ErrorActionPreference = "Stop"
+$repoRoot = Split-Path -Parent $PSScriptRoot
+Set-Location $repoRoot
 
-$baseUrl = "http://localhost:5000"
-
-Write-Host "`nBước 1: Tắt Worker container (mô phỏng sự cố Worker gặp lỗi dừng hoạt động)..." -ForegroundColor Yellow
-docker compose stop reservation-worker
-Write-Host "-> Worker đã dừng!" -ForegroundColor Red
-
-Write-Host "`nBước 2: Gửi yêu cầu đặt mượn khi Worker đang TẮT..." -ForegroundColor Yellow
-$books = Invoke-RestMethod -Uri "$baseUrl/books" -Method Get
-$targetBook = $books[0]
-$userId = "11111111-1111-1111-1111-111111111111"
-
-$body = @{ bookId = $targetBook.id; userId = $userId } | ConvertTo-Json
-$postResponse = Invoke-WebRequest -Uri "$baseUrl/reservations" -Method Post -Body $body -ContentType "application/json"
-$created = $postResponse.Content | ConvertFrom-Json
-$resId = $created.id
-Write-Host "-> API vẫn tiếp nhận bình thường và đẩy vào RabbitMQ! Status: 202 Accepted, ReservationId: $resId" -ForegroundColor Green
-
-Write-Host "`nBước 3: Kiểm tra trạng thái yêu cầu..." -ForegroundColor Yellow
-$checkPending = Invoke-RestMethod -Uri "$baseUrl/reservations/$resId" -Method Get
-Write-Host "-> Trạng thái hiện tại: $($checkPending.status) (Đang lưu trữ an toàn trong RabbitMQ)" -ForegroundColor Yellow
-
-Write-Host "`nBước 4: Khởi động lại Worker (Phục hồi dịch vụ)..." -ForegroundColor Yellow
-docker compose start reservation-worker
-Write-Host "-> Worker đã khởi động lại! Đang kết nối lại RabbitMQ để tiêu thụ message tồn đọng..." -ForegroundColor Green
-
-Write-Host "`nBước 5: Chờ Worker tự động phục hồi và xử lý message..." -ForegroundColor Yellow
-for ($i = 1; $i -le 10; $i++) {
-    Start-Sleep -Seconds 1
-    $statusCheck = Invoke-RestMethod -Uri "$baseUrl/reservations/$resId" -Method Get
-    Write-Host ("   Giây {0}: Trạng thái = {1}" -f $i, $statusCheck.status)
-    if ($statusCheck.status -ne "Pending") {
-        Write-Host "`n=> KẾT QUẢ: Hệ thống đã tự phục hồi thành công! Trạng thái cuối cùng: $($statusCheck.status)" -ForegroundColor Green
-        break
+$envMap = @{}
+if (Test-Path (Join-Path $repoRoot ".env")) {
+    Get-Content (Join-Path $repoRoot ".env") | Where-Object { $_ -match '^\s*[^#]\S+=' } | ForEach-Object {
+        $p = $_ -split '=', 2; $envMap[$p[0].Trim()] = $p[1].Trim()
     }
 }
+$apiPort = if ($envMap.ContainsKey("API_PORT")) { $envMap["API_PORT"] } else { "5000" }
+$rmqMgmtPort = if ($envMap.ContainsKey("RABBITMQ_MGMT_PORT")) { $envMap["RABBITMQ_MGMT_PORT"] } else { "15672" }
+$baseUrl = "http://localhost:$apiPort"
 
-Write-Host "`n==========================================================" -ForegroundColor Cyan
+$basicAuth = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("guest:guest"))
+$rmqHeaders = @{ Authorization = "Basic $basicAuth" }
+
+Write-Host "==========================================================" -ForegroundColor Cyan
+Write-Host "   [TN2] THÍ NGHIỆM DỪNG WORKER & TÍCH LŨY HÀNG ĐỢI" -ForegroundColor Cyan
+Write-Host "==========================================================" -ForegroundColor Cyan
+
+try {
+    Write-Host "`nBước 1: Dừng container reservation-worker..." -ForegroundColor Yellow
+    docker compose stop reservation-worker | Out-Null
+    Write-Host "-> Worker đã dừng." -ForegroundColor Red
+
+    Write-Host "`nBước 2: Gửi 3 yêu cầu đặt mượn từ 3 độc giả ICTU khi Worker đang TẮT..." -ForegroundColor Yellow
+    $books = Invoke-RestMethod -Uri "$baseUrl/books" -Method Get
+    $targetBook = $books | Where-Object { $_.availableCopies -ge 3 } | Select-Object -First 1
+    $users = Invoke-RestMethod -Uri "$baseUrl/users?role=Reader" -Method Get
+    $resIds = @()
+
+    for ($i = 0; $i -lt 3; $i++) {
+        $body = @{ bookId = $targetBook.id; userId = $users[$i].id } | ConvertTo-Json
+        $resp = Invoke-RestMethod -Uri "$baseUrl/reservations" -Method Post -Body $body -ContentType "application/json"
+        if ($resp.status -ne "Pending") { throw "Expected Pending while worker stopped, got $($resp.status)" }
+        $resIds += $resp.id
+        Write-Host "   -> Đơn $($i+1): $($resp.id) (Status = $($resp.status))" -ForegroundColor Green
+    }
+
+    $readyCount = 0
+    $unackedCount = 0
+    for ($qWait = 1; $qWait -le 10; $qWait++) {
+        Start-Sleep -Seconds 1
+        $queueInfo = Invoke-RestMethod -Uri "http://localhost:$rmqMgmtPort/api/queues/%2f/book-reservations" -Headers $rmqHeaders
+        $readyCount = [int]$queueInfo.messages_ready
+        $unackedCount = [int]$queueInfo.messages_unacknowledged
+        if ($readyCount -ge 3) { break }
+    }
+    Write-Host "-> RabbitMQ Queue 'book-reservations': Ready = $readyCount | Unacked = $unackedCount" -ForegroundColor Yellow
+    if ($readyCount -lt 3) { throw "Expected >= 3 Ready messages in RabbitMQ, got $readyCount" }
+
+    Write-Host "`nBước 3: Khởi động lại reservation-worker..." -ForegroundColor Yellow
+    docker compose start reservation-worker | Out-Null
+
+    Write-Host "`nBước 4: Chờ Worker tự kết nối lại và xử lý hết 3 đơn tồn đọng..." -ForegroundColor Yellow
+    $allDone = $false
+    for ($s = 1; $s -le 20; $s++) {
+        Start-Sleep -Seconds 1
+        $pendingLeft = 0
+        foreach ($id in $resIds) {
+            $r = Invoke-RestMethod -Uri "$baseUrl/reservations/$id" -Method Get
+            if ($r.status -eq "Pending") { $pendingLeft++ }
+        }
+        Write-Host "   Giây $s : Còn $pendingLeft/3 đơn Pending"
+        if ($pendingLeft -eq 0) { $allDone = $true; break }
+    }
+    if (-not $allDone) { throw "Worker không xử lý hết 3 đơn sau khi khởi động lại!" }
+
+    # Dọn dẹp: hủy 3 đơn thử nghiệm để trả lại tồn kho ban đầu
+    foreach ($id in $resIds) {
+        $r = Invoke-RestMethod -Uri "$baseUrl/reservations/$id" -Method Get
+        Write-Host "   -> Kết quả đơn $($id.Substring(0,8)): $($r.status)" -ForegroundColor Green
+        if ($r.status -eq "Reserved") {
+            Invoke-RestMethod -Uri "$baseUrl/reservations/$id/cancel" -Method Put | Out-Null
+        }
+    }
+
+    Write-Host "`n=> [PASS] TN2 THÀNH CÔNG: Hệ thống bảo toàn 100% đơn khi Worker dừng và tự phục hồi!" -ForegroundColor Green
+}
+finally {
+    docker compose start reservation-worker | Out-Null
+}
