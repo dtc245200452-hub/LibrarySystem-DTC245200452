@@ -2,7 +2,7 @@
 chcp 65001 >nul
 echo ==========================================================
 echo    DANG TIEN HANH PUSH CODE LEN GITHUB REPOSITORY:
-echo    https://github.com/dtc245200452-hub/ptudpt-de20-library-reservation-system
+echo    https://github.com/dtc245200452-hub/LibrarySystem-DTC245200452
 echo ==========================================================
 set "PATH=%LOCALAPPDATA%\Programs\Git\cmd;%PATH%"
 cd /d "%~dp0"

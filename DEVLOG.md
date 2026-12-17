@@ -1,10 +1,10 @@
 # NHẬT KÝ PHÁT TRIỂN DỰ ÁN (DEVLOG) — ĐỀ TÀI 20
 
 - **Sinh viên:** Nguyễn Tuấn Đạt (`DTC245200452` — `CNTT K23C`)
-- **Repository:** `https://github.com/dtc245200452-hub/ptudpt-de20-library-reservation-system`
+- **Repository:** `https://github.com/dtc245200452-hub/LibrarySystem-DTC245200452`
 - **Thông tin điền Sheet `Dự án` khi nộp bài:**
   - **MSSV:** `dtc245200452`
-  - **Link bài nộp:** `https://github.com/dtc245200452-hub/ptudpt-de20-library-reservation-system`
+  - **Link bài nộp:** `https://github.com/dtc245200452-hub/LibrarySystem-DTC245200452`
   - **Tag / commit:** `du-an-final`
 
 ---

@@ -5,7 +5,7 @@
 - **Khoa:** Khoa Công nghệ thông tin
 - **Giảng viên hướng dẫn:** TS. Dương Thu Mây (`dtmay@ictu.edu.vn`)
 - **Sinh viên thực hiện:** Nguyễn Tuấn Đạt — MSSV: `DTC245200452` — Lớp: `CNTT K23C`
-- **Repository GitHub:** `https://github.com/dtc245200452-hub/ptudpt-de20-library-reservation-system`
+- **Repository GitHub:** `https://github.com/dtc245200452-hub/LibrarySystem-DTC245200452`
 
 ---
 
@@ -46,14 +46,14 @@ flowchart LR
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Pending: POST /reservations (202 Accepted + Outbox)
-    Pending --> Reserved: Worker Atomic SQL (AvailableCopies - 1)
-    Pending --> Rejected: Hết sách / Trùng đầu sách / Quá 5 cuốn
-    Pending --> Cancelled: PUT /reservations/{id}/cancel
-    Reserved --> Borrowed: PUT /reservations/{id}/borrow (Librarian)
-    Reserved --> Cancelled: PUT /reservations/{id}/cancel (+1 kho)
-    Reserved --> Expired: HoldExpirationSweeper quá hạn (+1 kho)
-    Borrowed --> Returned: PUT /reservations/{id}/return (Librarian, +1 kho)
+    [*] --> Pending: POST /reservations (202)
+    Pending --> Reserved: Còn sách (-1 kho)
+    Pending --> Rejected: Hết sách / Vi phạm luật
+    Pending --> Cancelled: Hủy đơn
+    Reserved --> Borrowed: Giao sách (Thủ thư)
+    Reserved --> Cancelled: Hủy giữ chỗ (+1 kho)
+    Reserved --> Expired: Quá hạn TTL (+1 kho)
+    Borrowed --> Returned: Trả sách (+1 kho)
 ```
 
 ---
@@ -141,7 +141,7 @@ dotnet test LibrarySystem.sln -c Release
 ## 7. Cấu trúc thư mục dự án
 
 ```text
-ptudpt-de20-library-reservation-system-main/
+LibrarySystem-DTC245200452/
 ├── src/
 │   ├── Library.Contracts/         # DTOs, Enums (7 trạng thái), Events, RabbitMqTopology
 │   ├── Library.Data/              # 6 Entities 3NF, LibraryDbContext (Seed ICTU), EF Core Migrations
