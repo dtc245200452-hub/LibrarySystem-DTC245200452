@@ -22,22 +22,21 @@ Hệ thống thư viện phân tán cho phép độc giả tra cứu danh mục 
 ## 2. Sơ đồ kiến trúc hệ thống phân tán
 
 ```mermaid
-flowchart LR
-    UI["Library.WebClient<br/>Razor Pages + SignalR<br/>(Port 5001)"]
-    API["Library.Api (.NET 10 Minimal API)<br/>OutboxRelay + SignalR Hub + JWT/ApiKey<br/>(Port 5000)"]
-    MQ["RabbitMQ 4<br/>Work Queue + DLQ + Topic Exchange<br/>(Port 5672/15672)"]
-    WORKER["Library.Worker<br/>ReservationConsumer + HoldExpirationSweeper<br/>+ AuditEventSubscriber"]
-    DB[("PostgreSQL 17<br/>6 bảng 3NF + EF Core Migrations<br/>(Port 5432)")]
+flowchart TB
+    UI["Library.WebClient<br/>Razor Pages + SignalR (5001)"]
+    API["Library.Api (.NET 10)<br/>Minimal API + OutboxRelay + SignalR (5000)"]
+    MQ["RabbitMQ 4<br/>Work Queue + DLQ + library.events"]
+    WORKER["Library.Worker<br/>Consumer + Sweeper + AuditSubscriber"]
+    DB[("PostgreSQL 17<br/>6 bảng 3NF (5432)")]
 
-    UI -->|"1. REST + X-Correlation-Id"| API
-    API -->|"2. Atomic Tx: Reservation + Outbox"| DB
-    API -->|"3. Thread-safe Publish"| MQ
-    MQ -->|"4. Consume (Prefetch=1, Manual ACK)"| WORKER
-    WORKER -->|"5. Atomic Tx: ProcessedMessages + SQL Inventory"| DB
-    WORKER -->|"6. Topic Exchange: library.events"| MQ
-    MQ -->|"7a. Audit Queue"| WORKER
-    MQ -->|"7b. Realtime Queue"| API
-    API ==>|"8. SignalR WebSocket Push"| UI
+    UI -->|"1. REST API"| API
+    API ==>|"8. SignalR Push"| UI
+    API -->|"2. Outbox Tx"| DB
+    API -->|"3. Publish"| MQ
+    MQ -->|"7b. Realtime"| API
+    MQ -->|"4. Consume"| WORKER
+    WORKER -->|"5. Atomic SQL"| DB
+    WORKER -->|"6. Domain Events"| MQ
 ```
 
 ---
