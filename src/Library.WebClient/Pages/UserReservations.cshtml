@@ -80,7 +80,7 @@
                                 @switch (item.Status)
                                 {
                                     case Library.Contracts.Enums.ReservationStatus.Pending:
-                                        <span class="text-warning small"><i class="bi bi-hourglass-split me-1"></i>Đang chờ Worker kiểm tra tồn kho trong RabbitMQ...</span>
+                                        <span class="text-amber-wcag small fw-medium"><i class="bi bi-hourglass-split me-1" aria-hidden="true"></i>Đang chờ Worker kiểm tra tồn kho trong RabbitMQ...</span>
                                         break;
                                     case Library.Contracts.Enums.ReservationStatus.Reserved:
                                         <span class="text-success small"><i class="bi bi-check2-circle me-1"></i>Đã giữ chỗ, hạn nhận sách: @item.ExpiresAt?.ToLocalTime().ToString("HH:mm dd/MM")</span>
@@ -98,7 +98,7 @@
                                         <span class="text-secondary small"><i class="bi bi-slash-circle me-1"></i>Đã hủy lúc: @item.CancelledAt?.ToLocalTime().ToString("HH:mm dd/MM")</span>
                                         break;
                                     case Library.Contracts.Enums.ReservationStatus.Expired:
-                                        <span class="text-warning small"><i class="bi bi-clock-history me-1"></i>Hết hạn giữ chỗ, đã hoàn kho tự động</span>
+                                        <span class="text-amber-wcag small fw-medium"><i class="bi bi-clock-history me-1" aria-hidden="true"></i>Hết hạn giữ chỗ, đã hoàn kho tự động</span>
                                         break;
                                 }
                             </td>

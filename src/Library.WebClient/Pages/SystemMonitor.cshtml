@@ -43,7 +43,7 @@
             <div class="card-body">
                 <div class="text-muted small mb-1">Outbox Backlog & Audit Events</div>
                 <div class="fs-4 fw-bold text-dark">
-                    <span class="@((Model.Stats?.PendingOutboxMessages ?? 0) > 0 ? "text-warning" : "text-success")">
+                    <span class="@((Model.Stats?.PendingOutboxMessages ?? 0) > 0 ? "text-amber-wcag" : "text-success")">
                         @(Model.Stats?.PendingOutboxMessages ?? 0) Outbox chờ
                     </span>
                     <span class="fs-6 text-muted fw-normal ms-2">| @(Model.Stats?.TotalAuditLogs ?? 0) Audit logs</span>
