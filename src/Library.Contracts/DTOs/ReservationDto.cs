@@ -4,7 +4,8 @@ namespace Library.Contracts.DTOs;
 
 public record CreateReservationRequest(
     Guid BookId,
-    Guid UserId
+    Guid UserId,
+    int Priority = 1
 );
 
 public record ReservationDto(
@@ -22,12 +23,14 @@ public record ReservationDto(
     DateTime? ExpiresAt,
     DateTime? BorrowedAt,
     DateTime? ReturnedAt,
-    DateTime? CancelledAt
+    DateTime? CancelledAt,
+    int Priority = 1
 );
 
 public record ReservationStatusResponse(
     Guid Id,
     ReservationStatus Status,
     string? Message = null,
-    string? CorrelationId = null
+    string? CorrelationId = null,
+    int Priority = 1
 );

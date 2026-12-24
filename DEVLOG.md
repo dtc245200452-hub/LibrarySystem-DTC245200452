@@ -25,3 +25,7 @@
    - Xây dựng `tests/Library.Tests` (`9/9 Passed`), hoàn thiện 6 script PowerShell (`start-and-check`, `TN1..TN4`, `Race Condition 5 luồng song song thật`) + `requests.http`. Toàn bộ 5 container chạy `Healthy` song song an toàn với `edusubmit-rabbitmq` và pass 100% các kịch bản thực nghiệm.
 7. **Phase 5 (Tag `du-an-final`) — Tài liệu, Kịch bản Vấn đáp & Quyển Báo cáo BTL chuẩn ICTU:**
    - Hoàn thiện `README.md`, `docs/DEMO_AND_VIVA_GUIDE.md`, `DEVLOG.md`, `PROGRESS_LOG.md` và xuất Quyển Báo cáo Word `.docx` chuẩn ICTU kèm toàn bộ số liệu thực nghiệm thật.
+8. **Phase 6 — Tích hợp mở rộng từ Bài 3, Bài 4 & Bài 6 đã nộp (`CNTTK23C`):**
+   - Bổ sung mức ưu tiên `Priority 1–3` + RabbitMQ `x-max-priority: 3` (Bài 6 — BT1) kèm EF Core Migration `AddReservationPriority`.
+   - Nâng cấp SignalR Hub phân kênh theo Group (`catalog`, `user:{userId}`, `librarians`) tách riêng `BookInventoryChanged` và `ReservationStatusChanged` (Bài 3).
+   - Bổ sung endpoint `POST /graphql` với `LibraryGraphqlExecutor` tối giản (0 NuGet ngoài) + trang **GraphQL Explorer** chạy 100% offline trên `Library.WebClient` (Bài 4).

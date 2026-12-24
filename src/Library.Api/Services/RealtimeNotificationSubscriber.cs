@@ -1,10 +1,10 @@
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Library.Api.Hubs;
 using Library.Contracts.DTOs;
 using Library.Contracts.Events;
 using Library.Contracts.Messaging;
+using Library.Contracts.Serialization;
 using Microsoft.AspNetCore.SignalR;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
@@ -13,11 +13,7 @@ namespace Library.Api.Services;
 
 public sealed class RealtimeNotificationSubscriber : BackgroundService
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNameCaseInsensitive = true,
-        Converters = { new JsonStringEnumConverter() }
-    };
+    private static readonly JsonSerializerOptions JsonOptions = LibraryJsonOptions.Default;
 
     private readonly IRabbitMqConnectionProvider _connectionProvider;
     private readonly IHubContext<ReservationHub> _hubContext;
@@ -42,6 +38,7 @@ public sealed class RealtimeNotificationSubscriber : BackgroundService
         {
             try
             {
+                if (_channel is not null) { try { _channel.Dispose(); } catch { } _channel = null; }
                 var connection = await _connectionProvider.GetConnectionAsync(stoppingToken);
                 _channel = await connection.CreateChannelAsync(cancellationToken: stoppingToken);
 
@@ -88,16 +85,35 @@ public sealed class RealtimeNotificationSubscriber : BackgroundService
                                 RejectReason: domainEvent.RejectReason,
                                 AvailableCopies: domainEvent.AvailableCopies,
                                 CorrelationId: domainEvent.CorrelationId,
-                                OccurredAtUtc: domainEvent.OccurredAtUtc);
+                                OccurredAtUtc: domainEvent.OccurredAtUtc,
+                                Priority: domainEvent.Priority);
 
-                            await _hubContext.Clients.All.SendAsync(
-                                "ReservationStatusChanged",
-                                notification,
-                                stoppingToken);
+                            // Bài 3 SignalR Groups: đẩy ReservationStatusChanged riêng tới đúng độc giả & nhóm Thủ thư
+                            var userGroup = RabbitMqTopology.GetSignalRUserGroup(domainEvent.UserId);
+                            await _hubContext.Clients
+                                .Groups(userGroup, RabbitMqTopology.SignalRLibrariansGroup)
+                                .SendAsync("ReservationStatusChanged", notification, stoppingToken);
+
+                            // Đẩy BookInventoryChanged tới nhóm catalog để mọi độc giả thấy tồn kho cập nhật realtime
+                            if (domainEvent.AvailableCopies.HasValue)
+                            {
+                                var inventoryNotification = new BookInventoryChangedNotification(
+                                    EventId: domainEvent.EventId,
+                                    BookId: domainEvent.BookId,
+                                    BookTitle: domainEvent.BookTitle,
+                                    AvailableCopies: domainEvent.AvailableCopies.Value,
+                                    CorrelationId: domainEvent.CorrelationId,
+                                    OccurredAtUtc: domainEvent.OccurredAtUtc);
+
+                                await _hubContext.Clients
+                                    .Group(RabbitMqTopology.SignalRCatalogGroup)
+                                    .SendAsync("BookInventoryChanged", inventoryNotification, stoppingToken);
+                            }
 
                             _logger.LogInformation(
-                                "Pushed SignalR ReservationStatusChanged for Reservation {ReservationId} -> {Status} [CorrelationId: {CorrelationId}]",
-                                notification.ReservationId, notification.Status, notification.CorrelationId);
+                                "Pushed SignalR Groups ({UserGroup}, {LibrariansGroup}, {CatalogGroup}) for Reservation {ReservationId} -> {Status} (Priority={Priority}) [CorrelationId: {CorrelationId}]",
+                                userGroup, RabbitMqTopology.SignalRLibrariansGroup, RabbitMqTopology.SignalRCatalogGroup,
+                                notification.ReservationId, notification.Status, notification.Priority, notification.CorrelationId);
                         }
 
                         await _channel.BasicAckAsync(ea.DeliveryTag, false);

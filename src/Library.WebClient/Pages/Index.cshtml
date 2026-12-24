@@ -156,8 +156,16 @@
                                 <option value="@user.Id">@user.FullName (@user.StudentCode)</option>
                             }
                         </select>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">Mức độ ưu tiên (RabbitMQ Priority Queue — Bài 6):</label>
+                        <select class="form-select" name="priority">
+                            <option value="1" selected>1 — Thường (Mặc định)</option>
+                            <option value="2">2 — Cao (Đồ án / Nghiên cứu)</option>
+                            <option value="3">3 — Khẩn (Ưu tiên xử lý trước trong hàng đợi)</option>
+                        </select>
                         <small class="form-text text-muted">
-                            Yêu cầu sẽ lưu nguyên tử vào Transactional Outbox, đẩy qua RabbitMQ và cập nhật kết quả tức thời bằng SignalR.
+                            Yêu cầu sẽ lưu nguyên tử vào Transactional Outbox, đẩy qua RabbitMQ Priority Queue và cập nhật kết quả tức thời bằng SignalR Groups.
                         </small>
                     </div>
                 </div>
@@ -245,30 +253,31 @@
                 bodyEl.innerHTML = `
                     <div class="d-flex justify-content-between align-items-start mb-3">
                         <div>
-                            <h4 class="fw-bold text-dark mb-1">${b.title}</h4>
-                            <div class="text-muted">Tác giả: <strong>${b.author}</strong> • Năm XB: <strong>${b.publishYear}</strong></div>
+                            <h4 class="fw-bold text-dark mb-1">${escapeHtml(b.title)}</h4>
+                            <div class="text-muted">Tác giả: <strong>${escapeHtml(b.author)}</strong> • Năm XB: <strong>${escapeHtml(b.publishYear)}</strong></div>
                         </div>
                         <span class="badge ${b.availableCopies > 0 ? 'bg-success' : 'bg-danger'} fs-6 px-3 py-2">
-                            ${b.availableCopies} / ${b.totalCopies} bản khả dụng
+                            ${escapeHtml(b.availableCopies)} / ${escapeHtml(b.totalCopies)} bản khả dụng
                         </span>
                     </div>
                     <div class="mb-3">
-                        <span class="badge bg-light text-dark border me-2"><i class="bi bi-tag me-1"></i>${b.category || 'N/A'}</span>
-                        <span class="badge bg-light text-dark border font-mono">ISBN: ${b.isbn || 'N/A'}</span>
-                        <span class="badge bg-light text-secondary border font-mono ms-2">ID: ${b.id}</span>
+                        <span class="badge bg-light text-dark border me-2"><i class="bi bi-tag me-1"></i>${escapeHtml(b.category || 'N/A')}</span>
+                        <span class="badge bg-light text-dark border font-mono">ISBN: ${escapeHtml(b.isbn || 'N/A')}</span>
+                        <span class="badge bg-light text-secondary border font-mono ms-2">ID: ${escapeHtml(b.id)}</span>
                     </div>
                     <div class="p-3 bg-light rounded border">
                         <div class="small text-muted fw-semibold mb-1">Mô tả chi tiết:</div>
-                        <div>${b.description || 'Chưa có mô tả cho đầu sách này.'}</div>
+                        <div>${escapeHtml(b.description || 'Chưa có mô tả cho đầu sách này.')}</div>
                     </div>`;
             } catch (err) {
-                bodyEl.innerHTML = '<div class="alert alert-danger mb-0">Không tải được chi tiết sách: ' + err.message + '</div>';
+                bodyEl.innerHTML = '<div class="alert alert-danger mb-0">Không tải được chi tiết sách: ' + escapeHtml(err.message) + '</div>';
             }
         }
 
-        // Cập nhật số bản khả dụng realtime qua SignalR
-        window.addEventListener('library:reservationChanged', function (e) {
-            const evt = e.detail;
+        // Bài 3 SignalR Group: trang Kho Sách chỉ nghe nhóm 'catalog' (BookInventoryChanged)
+        window.SIGNALR_PAGE_GROUPS = [{ type: 'catalog' }];
+
+        function updateBookInventoryUI(evt) {
             if (!evt || !evt.bookId || evt.availableCopies === null || evt.availableCopies === undefined) return;
             const badge = document.getElementById('avail-badge-' + evt.bookId);
             const row = document.getElementById('book-row-' + evt.bookId);
@@ -282,6 +291,9 @@
                 void row.offsetWidth;
                 row.classList.add('row-flash');
             }
-        });
+        }
+
+        window.addEventListener('library:inventoryChanged', function (e) { updateBookInventoryUI(e.detail); });
+        window.addEventListener('library:reservationChanged', function (e) { updateBookInventoryUI(e.detail); });
     </script>
 }

@@ -1,6 +1,7 @@
+using System.Net.Http.Headers;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Library.Contracts.DTOs;
+using Library.Contracts.Serialization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 
@@ -8,11 +9,7 @@ namespace Library.WebClient.Pages;
 
 public class ReservationsModel : PageModel
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNameCaseInsensitive = true,
-        Converters = { new JsonStringEnumConverter() }
-    };
+    private static readonly JsonSerializerOptions JsonOptions = LibraryJsonOptions.Default;
 
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly IConfiguration _config;
@@ -83,15 +80,26 @@ public class ReservationsModel : PageModel
 
     private async Task<IActionResult> ExecutePutAsync(string path, bool requireLibrarianKey, string successMsg, string roleMode)
     {
+        string? bearerToken = null;
+        if (requireLibrarianKey)
+        {
+            bearerToken = User.FindFirst("access_token")?.Value;
+            if (User.Identity?.IsAuthenticated != true || !User.IsInRole("Librarian") || string.IsNullOrWhiteSpace(bearerToken))
+            {
+                AlertMessage = "Thao tác này yêu cầu đăng nhập vai trò Thủ thư (bấm nút 'Đăng nhập Thủ thư' trên thanh menu).";
+                AlertType = "warning";
+                return RedirectToPage(new { RoleMode = roleMode, StatusFilter });
+            }
+        }
+
         try
         {
             var client = _httpClientFactory.CreateClient("LibraryApi");
             using var req = new HttpRequestMessage(HttpMethod.Put, path);
             req.Headers.Add("X-Correlation-Id", $"web-{Guid.NewGuid():N}"[..16]);
-            if (requireLibrarianKey)
+            if (requireLibrarianKey && !string.IsNullOrWhiteSpace(bearerToken))
             {
-                var apiKey = _config["Auth:LibrarianApiKey"] ?? "ictu-de20-librarian-key-2026";
-                req.Headers.Add("X-Api-Key", apiKey);
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearerToken);
             }
 
             var response = await client.SendAsync(req);
@@ -110,7 +118,7 @@ public class ReservationsModel : PageModel
         catch (Exception ex)
         {
             _logger.LogError(ex, "Error executing PUT {Path}", path);
-            AlertMessage = $"Lỗi kết nối: {ex.Message}";
+            AlertMessage = "Lỗi kết nối tới Library API.";
             AlertType = "danger";
         }
 

@@ -5,7 +5,7 @@ echo    DANG TIEN HANH PUSH CODE LEN GITHUB REPOSITORY:
 echo    https://github.com/dtc245200452-hub/LibrarySystem-DTC245200452
 echo ==========================================================
 set "PATH=%LOCALAPPDATA%\Programs\Git\cmd;%PATH%"
-cd /d "%~dp0"
+cd /d "%~dp0.."
 
 echo.
 echo Dang kiem tra remote origin...

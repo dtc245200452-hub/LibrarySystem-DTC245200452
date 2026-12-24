@@ -71,10 +71,19 @@
                             Library.Contracts.Enums.ReservationStatus.Expired => "badge-expired",
                             _ => "badge-returned"
                         };
-                        <tr>
+                        <tr id="user-res-row-@item.Id">
                             <td><code class="small">@item.Id.ToString()[..8]...</code></td>
                             <td class="fw-semibold">@item.BookTitle</td>
-                            <td class="text-center"><span class="status-badge @badgeCss">@item.Status</span></td>
+                            <td class="text-center">
+                                <span id="user-res-status-@item.Id" class="status-badge @badgeCss">@item.Status</span>
+                                <div class="mt-1">
+                                    @{
+                                        var prioCss = item.Priority switch { 3 => "prio-3", 2 => "prio-2", _ => "prio-1" };
+                                        var prioLabel = item.Priority switch { 3 => "P3 • Khẩn", 2 => "P2 • Cao", _ => "P1 • Thường" };
+                                    }
+                                    <span class="prio-badge @prioCss">@prioLabel</span>
+                                </div>
+                            </td>
                             <td class="small text-muted">@item.CreatedAt.ToLocalTime().ToString("HH:mm:ss dd/MM/yyyy")</td>
                             <td>
                                 @switch (item.Status)
@@ -109,3 +118,36 @@
         </table>
     </div>
 </div>
+
+@section Scripts {
+    <script>
+        // Bài 3 SignalR Group: chỉ đăng ký nhận thông báo riêng của độc giả đang xem (user:{userId})
+        window.SIGNALR_PAGE_GROUPS = [{ type: 'user', userId: '@Model.SelectedUserId' }];
+
+        const userStatusClassMap = {
+            Pending: 'badge-pending',
+            Reserved: 'badge-reserved',
+            Rejected: 'badge-rejected',
+            Borrowed: 'badge-borrowed',
+            Returned: 'badge-returned',
+            Cancelled: 'badge-cancelled',
+            Expired: 'badge-expired'
+        };
+
+        window.addEventListener('library:reservationChanged', function (e) {
+            const evt = e.detail;
+            if (!evt || !evt.reservationId) return;
+            const badge = document.getElementById('user-res-status-' + evt.reservationId);
+            const row = document.getElementById('user-res-row-' + evt.reservationId);
+            if (badge) {
+                badge.textContent = evt.status;
+                badge.className = 'status-badge ' + (userStatusClassMap[evt.status] || 'badge-returned');
+            }
+            if (row) {
+                row.classList.remove('row-flash');
+                void row.offsetWidth;
+                row.classList.add('row-flash');
+            }
+        });
+    </script>
+}

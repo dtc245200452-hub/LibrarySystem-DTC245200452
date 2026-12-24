@@ -282,6 +282,11 @@ namespace Library.Data.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<byte>("Priority")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("smallint")
+                        .HasDefaultValue((byte)1);
+
                     b.Property<DateTime?>("ProcessedAtUtc")
                         .HasColumnType("timestamp with time zone");
 
@@ -352,6 +357,11 @@ namespace Library.Data.Migrations
                     b.Property<DateTime?>("ExpiresAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<int>("Priority")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1);
+
                     b.Property<DateTime?>("ProcessedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -378,7 +388,10 @@ namespace Library.Data.Migrations
 
                     b.HasIndex("UserId", "Status");
 
-                    b.ToTable("Reservations");
+                    b.ToTable("Reservations", t =>
+                        {
+                            t.HasCheckConstraint("CK_Reservations_Priority_Range", "\"Priority\" >= 1 AND \"Priority\" <= 3");
+                        });
                 });
 
             modelBuilder.Entity("Library.Data.Entities.User", b =>

@@ -116,7 +116,6 @@ services:
       ASPNETCORE_ENVIRONMENT: Development
       ApiBaseUrl: "http://library-api:8080"
       PublicApiBaseUrl: "http://localhost:${API_PORT:-5000}"
-      Auth__LibrarianApiKey: ${LIBRARIAN_API_KEY:-ictu-de20-librarian-key-2026}
     depends_on:
       library-api:
         condition: service_healthy

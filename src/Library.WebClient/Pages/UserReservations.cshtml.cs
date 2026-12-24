@@ -1,7 +1,7 @@
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Library.Contracts.DTOs;
 using Library.Contracts.Enums;
+using Library.Contracts.Serialization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 
@@ -9,11 +9,7 @@ namespace Library.WebClient.Pages;
 
 public class UserReservationsModel : PageModel
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNameCaseInsensitive = true,
-        Converters = { new JsonStringEnumConverter() }
-    };
+    private static readonly JsonSerializerOptions JsonOptions = LibraryJsonOptions.Default;
 
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ILogger<UserReservationsModel> _logger;

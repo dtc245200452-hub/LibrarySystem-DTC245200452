@@ -1,19 +1,15 @@
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Library.Contracts.Events;
 using Library.Contracts.Messaging;
+using Library.Contracts.Serialization;
 using RabbitMQ.Client;
 
 namespace Library.Api.Services;
 
 public sealed class RabbitMqPublisher : IRabbitMqPublisher, IAsyncDisposable
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        Converters = { new JsonStringEnumConverter() }
-    };
+    private static readonly JsonSerializerOptions JsonOptions = LibraryJsonOptions.Default;
 
     private readonly IRabbitMqConnectionProvider _connectionProvider;
     private readonly IConfiguration _config;
@@ -72,12 +68,8 @@ public sealed class RabbitMqPublisher : IRabbitMqPublisher, IAsyncDisposable
             routingKey: dlqQueue,
             cancellationToken: ct);
 
-        // 2. Main Work Queue
-        var queueArgs = new Dictionary<string, object?>
-        {
-            { "x-dead-letter-exchange", RabbitMqTopology.DeadLetterExchange },
-            { "x-dead-letter-routing-key", dlqQueue }
-        };
+        // 2. Main Work Queue (hỗ trợ mức ưu tiên Priority 1-3 theo Bài 6 - BT1)
+        var queueArgs = RabbitMqTopology.CreateWorkQueueArguments(workQueue);
 
         await _channel.QueueDeclareAsync(
             queue: workQueue,
@@ -132,6 +124,7 @@ public sealed class RabbitMqPublisher : IRabbitMqPublisher, IAsyncDisposable
         string payloadJson,
         string? correlationId,
         string? messageId = null,
+        byte priority = 1,
         CancellationToken ct = default)
     {
         await _publishLock.WaitAsync(ct);
@@ -139,10 +132,12 @@ public sealed class RabbitMqPublisher : IRabbitMqPublisher, IAsyncDisposable
         {
             await EnsureChannelAndTopologyAsync(ct);
 
+            var clampedPriority = Math.Clamp(priority, (byte)1, RabbitMqTopology.MaxPriority);
             var body = Encoding.UTF8.GetBytes(payloadJson);
             var props = new BasicProperties
             {
                 Persistent = true,
+                Priority = clampedPriority,
                 ContentType = "application/json",
                 CorrelationId = correlationId,
                 MessageId = messageId ?? Guid.NewGuid().ToString("N"),
@@ -158,8 +153,8 @@ public sealed class RabbitMqPublisher : IRabbitMqPublisher, IAsyncDisposable
                 cancellationToken: ct);
 
             _logger.LogInformation(
-                "Published message {MessageId} to queue '{Queue}' [CorrelationId: {CorrelationId}]",
-                props.MessageId, queueName, correlationId);
+                "Published message {MessageId} (Priority={Priority}) to queue '{Queue}' [CorrelationId: {CorrelationId}]",
+                props.MessageId, clampedPriority, queueName, correlationId);
         }
         catch
         {

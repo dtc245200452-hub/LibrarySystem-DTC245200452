@@ -1,17 +1,14 @@
+using System.Net.Http.Headers;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Library.Contracts.DTOs;
+using Library.Contracts.Serialization;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 
 namespace Library.WebClient.Pages;
 
 public class SystemMonitorModel : PageModel
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNameCaseInsensitive = true,
-        Converters = { new JsonStringEnumConverter() }
-    };
+    private static readonly JsonSerializerOptions JsonOptions = LibraryJsonOptions.Default;
 
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly IConfiguration _config;
@@ -28,13 +25,13 @@ public class SystemMonitorModel : PageModel
     public string RawHealthJson { get; set; } = "{}";
     public LibraryStatsDto? Stats { get; set; }
     public List<AuditLogDto> AuditLogs { get; set; } = new();
+    public bool IsLibrarianAuthenticated { get; set; }
 
     public async Task OnGetAsync()
     {
         try
         {
             var client = _httpClientFactory.CreateClient("LibraryApi");
-            var apiKey = _config["Auth:LibrarianApiKey"] ?? "ictu-de20-librarian-key-2026";
 
             var healthRes = await client.GetAsync("/healthz");
             RawHealthJson = await healthRes.Content.ReadAsStringAsync();
@@ -48,8 +45,18 @@ public class SystemMonitorModel : PageModel
             }
             catch { OverallHealth = healthRes.IsSuccessStatusCode ? "Healthy" : "Unhealthy"; }
 
+            var token = User.FindFirst("access_token")?.Value;
+            IsLibrarianAuthenticated = User.Identity?.IsAuthenticated == true
+                                       && User.IsInRole("Librarian")
+                                       && !string.IsNullOrWhiteSpace(token);
+
+            if (!IsLibrarianAuthenticated)
+            {
+                return;
+            }
+
             using var statsReq = new HttpRequestMessage(HttpMethod.Get, "/stats");
-            statsReq.Headers.Add("X-Api-Key", apiKey);
+            statsReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
             var statsRes = await client.SendAsync(statsReq);
             if (statsRes.IsSuccessStatusCode)
             {
@@ -57,7 +64,7 @@ public class SystemMonitorModel : PageModel
             }
 
             using var auditReq = new HttpRequestMessage(HttpMethod.Get, "/audit-logs?limit=30");
-            auditReq.Headers.Add("X-Api-Key", apiKey);
+            auditReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
             var auditRes = await client.SendAsync(auditReq);
             if (auditRes.IsSuccessStatusCode)
             {
@@ -68,7 +75,7 @@ public class SystemMonitorModel : PageModel
         {
             _logger.LogError(ex, "Error loading system monitor data");
             OverallHealth = "Unreachable";
-            RawHealthJson = $"{{\"error\": \"{ex.Message}\"}}";
+            RawHealthJson = JsonSerializer.Serialize(new { error = "Không thể kết nối tới Library API." });
         }
     }
 }

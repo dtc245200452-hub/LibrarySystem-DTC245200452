@@ -185,6 +185,7 @@ public sealed class ReservationProcessor : IReservationProcessor
                 ? $"Worker xác nhận giữ sách '{reservation.Book?.Title}' cho {reservation.User?.FullName}."
                 : $"Worker từ chối đặt sách '{reservation.Book?.Title}': {reservation.RejectReason}",
             CorrelationId: correlationId,
-            OccurredAtUtc: now);
+            OccurredAtUtc: now,
+            Priority: reservation.Priority);
     }
 }

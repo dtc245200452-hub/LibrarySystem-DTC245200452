@@ -13,6 +13,7 @@ public class Reservation
     public User User { get; set; } = null!;
 
     public ReservationStatus Status { get; set; } = ReservationStatus.Pending;
+    public int Priority { get; set; } = 1;
     public string? RejectReason { get; set; }
     public string? CorrelationId { get; set; }
 

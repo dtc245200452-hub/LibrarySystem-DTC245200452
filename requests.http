@@ -44,3 +44,40 @@ X-Api-Key: {{apiKey}}
 ### 9. Nhật ký Audit phân tán (Quyền Librarian)
 GET {{baseUrl}}/audit-logs?limit=20
 X-Api-Key: {{apiKey}}
+
+### 10. Đặt mượn mức ưu tiên Khẩn (Priority = 3 — Bài 6 BT1)
+POST {{baseUrl}}/reservations
+Content-Type: application/json
+X-Correlation-Id: demo-prio-003
+
+{
+  "bookId": "{{bookId}}",
+  "userId": "{{userId}}",
+  "priority": 3
+}
+
+### 11. Kiểm thử lỗi Priority ngoài miền 1..3 (Mong đợi: 400 Bad Request)
+POST {{baseUrl}}/reservations
+Content-Type: application/json
+
+{
+  "bookId": "{{bookId}}",
+  "userId": "{{userId}}",
+  "priority": 9
+}
+
+### 12. Truy vấn GraphQL chọn trường gọn & tổng quan (Bài 4 — tránh Over-fetching)
+POST {{baseUrl}}/graphql
+Content-Type: application/json
+
+{
+  "query": "{ books(availableOnly: true) { id title category availableCopies } summary { totalBooks availableCopies reservedReservations } }"
+}
+
+### 13. Truy vấn GraphQL lồng quan hệ Reservation -> Book & User (Bài 4)
+POST {{baseUrl}}/graphql
+Content-Type: application/json
+
+{
+  "query": "{ reservations(priority: 3, limit: 5) { id status priority book { title availableCopies } user { fullName studentCode } } }"
+}

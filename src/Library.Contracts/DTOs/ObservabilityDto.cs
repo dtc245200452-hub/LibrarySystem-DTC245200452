@@ -44,5 +44,15 @@ public record ReservationStatusChangedNotification(
     string? RejectReason,
     int? AvailableCopies,
     string? CorrelationId,
+    DateTime OccurredAtUtc,
+    int Priority = 1
+);
+
+public record BookInventoryChangedNotification(
+    Guid EventId,
+    Guid BookId,
+    string? BookTitle,
+    int AvailableCopies,
+    string? CorrelationId,
     DateTime OccurredAtUtc
 );

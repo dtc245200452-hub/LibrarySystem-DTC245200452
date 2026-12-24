@@ -84,8 +84,18 @@ public sealed class JwtTokenService
     {
         var expectedUser = _config["Auth:LibrarianUsername"] ?? LibrarianAuthConstants.DefaultUsername;
         var expectedPass = _config["Auth:LibrarianPassword"] ?? LibrarianAuthConstants.DefaultPassword;
-        return string.Equals(username?.Trim(), expectedUser, StringComparison.OrdinalIgnoreCase)
-               && string.Equals(password, expectedPass, StringComparison.Ordinal);
+        if (string.IsNullOrWhiteSpace(username) || string.IsNullOrEmpty(password))
+        {
+            return false;
+        }
+
+        var userMatch = string.Equals(username.Trim(), expectedUser, StringComparison.OrdinalIgnoreCase);
+        var passBytes = Encoding.UTF8.GetBytes(password);
+        var expectedBytes = Encoding.UTF8.GetBytes(expectedPass);
+        var passMatch = passBytes.Length == expectedBytes.Length
+                        && CryptographicOperations.FixedTimeEquals(passBytes, expectedBytes);
+
+        return userMatch && passMatch;
     }
 
     public (string Token, DateTime ExpiresAtUtc) GenerateLibrarianToken(string username)

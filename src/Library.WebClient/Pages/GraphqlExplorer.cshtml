@@ -1,0 +1,190 @@
+@page
+@model GraphqlExplorerModel
+@{
+    ViewData["Title"] = "GraphQL Explorer";
+}
+
+<div class="row align-items-center mb-4">
+    <div class="col-md-8">
+        <h2 class="fw-bold mb-1"><i class="bi bi-diagram-3 text-primary me-2"></i>GraphQL Explorer (Bài 4 — POST /graphql)</h2>
+        <p class="text-muted mb-0">Truy vấn linh hoạt đúng các trường cần dùng và lồng quan hệ (<code>books</code>, <code>book</code>, <code>users</code>, <code>reservations</code>, <code>summary</code>) ngay trên trình duyệt — hoạt động 100% offline.</p>
+    </div>
+    <div class="col-md-4 text-md-end mt-3 mt-md-0">
+        <span class="badge bg-dark px-3 py-2 font-mono">Endpoint: POST /graphql</span>
+    </div>
+</div>
+
+<div class="card mb-4">
+    <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <span class="fw-bold"><i class="bi bi-lightning-charge text-warning me-1"></i>Mẫu truy vấn nhanh (bấm 1 chạm)</span>
+        <div class="d-flex flex-wrap gap-2">
+            <button type="button" class="btn btn-sm btn-outline-primary" onclick="loadPreset('booksCompact')">1. Sách gọn (tránh Over-fetching)</button>
+            <button type="button" class="btn btn-sm btn-outline-primary" onclick="loadPreset('bookNested')">2. Chi tiết 1 sách + Đơn lồng nhau</button>
+            <button type="button" class="btn btn-sm btn-outline-primary" onclick="loadPreset('urgentReservations')">3. Đơn ưu tiên Khẩn (P3)</button>
+            <button type="button" class="btn btn-sm btn-outline-primary" onclick="loadPreset('usersWithHistory')">4. Độc giả ICTU + Lịch sử</button>
+            <button type="button" class="btn btn-sm btn-outline-primary" onclick="loadPreset('summary')">5. Tổng quan (Summary)</button>
+        </div>
+    </div>
+    <div class="card-body">
+        <div class="row g-3">
+            @Html.AntiForgeryToken()
+            <div class="col-lg-6">
+                <label for="gqlQueryInput" class="form-label fw-semibold small text-muted">TRUY VẤN GRAPHQL</label>
+                <textarea id="gqlQueryInput" class="form-control font-mono bg-light" rows="14" spellcheck="false">{
+  books(availableOnly: true) {
+    id
+    title
+    category
+    availableCopies
+    totalCopies
+  }
+  summary {
+    totalBooks
+    availableCopies
+    reservedReservations
+  }
+}</textarea>
+                <div class="d-flex justify-content-between align-items-center mt-3">
+                    <small class="text-muted">Hỗ trợ lọc: <code>search</code>, <code>category</code>, <code>availableOnly</code>, <code>status</code>, <code>priority</code>, <code>role</code>.</small>
+                    <button type="button" id="btnRunGql" class="btn btn-primary px-4" onclick="runGraphql()">
+                        <i class="bi bi-play-fill me-1"></i>Chạy Truy Vấn
+                    </button>
+                </div>
+            </div>
+            <div class="col-lg-6">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <label class="form-label fw-semibold small text-muted mb-0">KẾT QUẢ JSON</label>
+                    <div class="d-flex gap-2">
+                        <span id="gqlStatusBadge" class="badge bg-secondary">Sẵn sàng</span>
+                        <span id="gqlMetaBadge" class="badge bg-light text-dark border font-mono">—</span>
+                    </div>
+                </div>
+                <pre id="gqlOutput" class="p-3 rounded border bg-dark text-light font-mono small mb-0" style="height: 332px; overflow: auto;">// Nhấn "Chạy Truy Vấn" để gửi POST /graphql tới Library.Api</pre>
+            </div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script>
+        window.SIGNALR_PAGE_GROUPS = [{ type: 'librarians' }];
+
+        const presets = {
+            booksCompact: `{
+  books(availableOnly: true) {
+    title
+    category
+    availableCopies
+  }
+}`,
+            bookNested: `{
+  book(id: "bbbbbbbb-0003-0000-0000-000000000003") {
+    title
+    author
+    availableCopies
+    totalCopies
+    reservations {
+      id
+      status
+      priority
+      user {
+        fullName
+        studentCode
+      }
+    }
+  }
+}`,
+            urgentReservations: `{
+  reservations(priority: 3, limit: 10) {
+    id
+    status
+    priority
+    correlationId
+    book {
+      title
+      availableCopies
+    }
+    user {
+      fullName
+      studentCode
+    }
+  }
+}`,
+            usersWithHistory: `{
+  users(role: "Reader") {
+    fullName
+    studentCode
+    reservations {
+      status
+      priority
+      book {
+        title
+      }
+    }
+  }
+}`,
+            summary: `{
+  summary {
+    totalBooks
+    totalCopies
+    availableCopies
+    totalUsers
+    totalReservations
+    pendingReservations
+    reservedReservations
+    borrowedReservations
+  }
+}`
+        };
+
+        function loadPreset(key) {
+            document.getElementById('gqlQueryInput').value = presets[key];
+            runGraphql();
+        }
+
+        async function runGraphql() {
+            const query = document.getElementById('gqlQueryInput').value;
+            const outEl = document.getElementById('gqlOutput');
+            const statusBadge = document.getElementById('gqlStatusBadge');
+            const metaBadge = document.getElementById('gqlMetaBadge');
+            const btn = document.getElementById('btnRunGql');
+
+            btn.disabled = true;
+            statusBadge.className = 'badge bg-warning text-dark';
+            statusBadge.textContent = 'Đang chạy...';
+
+            const start = performance.now();
+            try {
+                const tokenEl = document.querySelector('input[name="__RequestVerificationToken"]');
+                const headers = { 'Content-Type': 'application/json' };
+                if (tokenEl && tokenEl.value) {
+                    headers['RequestVerificationToken'] = tokenEl.value;
+                }
+                const res = await fetch('/GraphqlExplorer?handler=Execute', {
+                    method: 'POST',
+                    headers,
+                    body: JSON.stringify({ query })
+                });
+                const elapsed = Math.round(performance.now() - start);
+                const text = await res.text();
+                const bytes = new Blob([text]).size;
+
+                metaBadge.textContent = `${elapsed} ms • ${bytes} bytes`;
+                statusBadge.className = res.ok ? 'badge bg-success' : 'badge bg-danger';
+                statusBadge.textContent = `HTTP ${res.status}`;
+
+                try {
+                    outEl.textContent = JSON.stringify(JSON.parse(text), null, 2);
+                } catch {
+                    outEl.textContent = text;
+                }
+            } catch (err) {
+                statusBadge.className = 'badge bg-danger';
+                statusBadge.textContent = 'Lỗi kết nối';
+                outEl.textContent = 'Không gọi được POST /graphql: ' + err.message;
+            } finally {
+                btn.disabled = false;
+            }
+        }
+    </script>
+}

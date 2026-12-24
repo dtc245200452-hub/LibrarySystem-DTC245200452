@@ -127,7 +127,8 @@ public sealed class HoldExpirationSweeper : BackgroundService
                     Actor: "HoldExpirationSweeper",
                     Summary: $"Tự động thu hồi giữ chỗ quá hạn cho sách '{item.Book?.Title}'.",
                     CorrelationId: item.CorrelationId,
-                    OccurredAtUtc: now);
+                    OccurredAtUtc: now,
+                    Priority: item.Priority);
 
                 await _eventPublisher.PublishDomainEventAsync(domainEvt, ct);
             }

@@ -17,5 +17,6 @@ public record ReservationDomainEvent(
     string Actor,
     string Summary,
     string? CorrelationId,
-    DateTime OccurredAtUtc
+    DateTime OccurredAtUtc,
+    int Priority = 1
 );

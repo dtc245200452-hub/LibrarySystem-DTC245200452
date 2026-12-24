@@ -2,6 +2,8 @@
 @{
     var publicApiUrl = Config["PublicApiBaseUrl"] ?? "http://localhost:5000";
     var currentPath = Context.Request.Path.Value ?? "/";
+    var isLibrarian = User.Identity?.IsAuthenticated == true && User.IsInRole("Librarian");
+    var signalrAccessToken = isLibrarian ? (User.FindFirst("access_token")?.Value ?? "") : "";
 }
 <!DOCTYPE html>
 <html lang="vi">
@@ -49,6 +51,10 @@
         .badge-returned  { background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; }
         .badge-cancelled { background: #f3e8ff; color: #6b21a8; border: 1px solid #d8b4fe; }
         .badge-expired   { background: #ffedd5; color: #9a3412; border: 1px solid #fdba74; }
+        .prio-badge { font-weight: 600; font-size: 0.72rem; padding: 0.2rem 0.55rem; border-radius: 6px; }
+        .prio-1 { background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; }
+        .prio-2 { background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; }
+        .prio-3 { background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; }
         .live-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 6px; }
         .live-dot.connected { background: #10b981; box-shadow: 0 0 0 3px rgba(16,185,129,0.28); }
         .live-dot.connecting { background: #f59e0b; }
@@ -93,12 +99,32 @@
                                 <i class="bi bi-activity me-1"></i>Giám Sát & Audit
                             </a>
                         </li>
+                        <li class="nav-item">
+                            <a class="nav-link @(currentPath.StartsWith("/GraphqlExplorer", StringComparison.OrdinalIgnoreCase) ? "active" : "")" asp-page="/GraphqlExplorer">
+                                <i class="bi bi-diagram-3 me-1"></i>GraphQL
+                            </a>
+                        </li>
                     </ul>
                     <div class="d-flex align-items-center gap-2">
                         <span id="signalrStatusBadge" class="badge bg-dark border border-secondary px-3 py-2 fw-normal">
                             <span id="signalrDot" class="live-dot connecting"></span>
                             <span id="signalrStatusText">SignalR: Đang kết nối...</span>
                         </span>
+                        @if (isLibrarian)
+                        {
+                            <form method="post" asp-page="/Auth" asp-page-handler="Logout" class="d-inline">
+                                <input type="hidden" name="returnUrl" value="@currentPath" />
+                                <button type="submit" class="btn btn-sm btn-warning text-dark fw-semibold" title="Đăng xuất Thủ thư">
+                                    <i class="bi bi-shield-check me-1"></i>Thủ thư (Thoát)
+                                </button>
+                            </form>
+                        }
+                        else
+                        {
+                            <button type="button" class="btn btn-sm btn-outline-warning" data-bs-toggle="modal" data-bs-target="#librarianLoginModal">
+                                <i class="bi bi-shield-lock me-1"></i>Đăng nhập Thủ thư
+                            </button>
+                        }
                         <a href="@publicApiUrl/swagger" target="_blank" class="btn btn-sm btn-outline-light">
                             <i class="bi bi-code-slash me-1"></i>Swagger
                         </a>
@@ -115,6 +141,36 @@
     <!-- Live Realtime Toast Container -->
     <div class="toast-container position-fixed bottom-0 end-0 p-3" id="liveToastContainer" aria-live="polite" aria-atomic="true" style="z-index: 1090;"></div>
 
+    <!-- Modal Đăng nhập Thủ thư (JWT Bearer lưu trong HttpOnly Cookie) -->
+    <div class="modal fade" id="librarianLoginModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-sm modal-dialog-centered">
+            <div class="modal-content">
+                <form method="post" asp-page="/Auth" asp-page-handler="Login">
+                    <input type="hidden" name="returnUrl" value="@currentPath" />
+                    <div class="modal-header">
+                        <h6 class="modal-title fw-bold"><i class="bi bi-shield-lock text-primary me-1"></i>Đăng Nhập Thủ Thư</h6>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                    </div>
+                    <div class="modal-body">
+                        <div class="mb-2">
+                            <label class="form-label small fw-semibold">Tài khoản</label>
+                            <input type="text" class="form-control form-control-sm" name="username" value="librarian" required />
+                        </div>
+                        <div class="mb-2">
+                            <label class="form-label small fw-semibold">Mật khẩu</label>
+                            <input type="password" class="form-control form-control-sm" name="password" placeholder="Nhập mật khẩu Thủ thư" required />
+                        </div>
+                        <small class="text-muted">Xác thực qua <code>POST /auth/login</code> (JWT HttpOnly Cookie).</small>
+                    </div>
+                    <div class="modal-footer py-2">
+                        <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Đóng</button>
+                        <button type="submit" class="btn btn-sm btn-primary"><i class="bi bi-box-arrow-in-right me-1"></i>Đăng nhập</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
     <footer class="border-top py-3 text-center text-muted small bg-white mt-auto">
         <div class="container">
             Đề tài 20: Hệ thống thư viện và đặt mượn sách phân tán — SVTH: Nguyễn Tuấn Đạt (DTC245200452 — CNTT K23C) — ICTU (.NET 10 / PostgreSQL / RabbitMQ / SignalR / Docker)
@@ -125,7 +181,48 @@
     <script src="~/lib/signalr/signalr.min.js"></script>
     <script>
         window.LIBRARY_PUBLIC_API = "@publicApiUrl";
-        (function initRealtimeSignalR() {
+        window.LIBRARY_IS_LIBRARIAN = @(isLibrarian ? "true" : "false");
+        window.LIBRARY_SIGNALR_TOKEN = "@signalrAccessToken";
+        window.SIGNALR_PAGE_GROUPS = window.SIGNALR_PAGE_GROUPS || [{ type: 'catalog' }];
+
+        function escapeHtml(value) {
+            if (value === null || value === undefined) return '';
+            return String(value)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        async function joinConfiguredGroups(connection) {
+            const groups = Array.isArray(window.SIGNALR_PAGE_GROUPS) ? window.SIGNALR_PAGE_GROUPS : [];
+            const labels = [];
+            for (const g of groups) {
+                try {
+                    if (g.type === 'catalog') {
+                        await connection.invoke('JoinCatalogGroup');
+                        labels.push('catalog');
+                    } else if (g.type === 'librarians') {
+                        if (window.LIBRARY_IS_LIBRARIAN) {
+                            await connection.invoke('JoinLibrarianGroup');
+                            labels.push('librarians');
+                        } else {
+                            await connection.invoke('JoinCatalogGroup');
+                            labels.push('catalog');
+                        }
+                    } else if (g.type === 'user' && g.userId) {
+                        await connection.invoke('JoinUserGroup', g.userId);
+                        labels.push('user:' + String(g.userId).slice(0, 8));
+                    }
+                } catch (err) {
+                    console.warn('Join SignalR group failed:', g, err);
+                }
+            }
+            return labels;
+        }
+
+        function initRealtimeSignalR() {
             const dot = document.getElementById('signalrDot');
             const txt = document.getElementById('signalrStatusText');
 
@@ -140,28 +237,36 @@
                 return;
             }
 
+            const urlOptions = window.LIBRARY_SIGNALR_TOKEN
+                ? { accessTokenFactory: () => window.LIBRARY_SIGNALR_TOKEN }
+                : {};
+
             const connection = new signalR.HubConnectionBuilder()
-                .withUrl(window.LIBRARY_PUBLIC_API + "/hubs/reservations")
+                .withUrl(window.LIBRARY_PUBLIC_API + "/hubs/reservations", urlOptions)
                 .withAutomaticReconnect([0, 2000, 5000, 10000])
                 .build();
 
             connection.onreconnecting(() => setStatus('connecting', 'SignalR: Đang kết nối lại...'));
-            connection.onreconnected(() => setStatus('connected', 'SignalR: Live'));
+            connection.onreconnected(async () => {
+                const labels = await joinConfiguredGroups(connection);
+                setStatus('connected', labels.length ? `SignalR: ${labels.join(', ')}` : 'SignalR: Live');
+            });
             connection.onclose(() => setStatus('disconnected', 'SignalR: Mất kết nối'));
 
             connection.on("ReservationStatusChanged", function (evt) {
                 const container = document.getElementById('liveToastContainer');
                 if (container) {
                     const id = 'toast-' + Date.now();
+                    const prioText = evt.priority === 3 ? ' [Khẩn P3]' : (evt.priority === 2 ? ' [Cao P2]' : '');
                     const html = `
                         <div id="${id}" class="toast align-items-center text-bg-dark border-0 shadow" role="alert">
                             <div class="d-flex">
                                 <div class="toast-body">
                                     <div class="fw-bold text-warning mb-1">
-                                        <i class="bi bi-broadcast me-1"></i>Cập nhật Realtime: ${evt.status}
+                                        <i class="bi bi-broadcast me-1"></i>Cập nhật Realtime: ${escapeHtml(evt.status)}${prioText}
                                     </div>
-                                    <div class="small">${evt.bookTitle || evt.bookId} — ${evt.userName || ''}</div>
-                                    ${evt.rejectReason ? `<div class="small text-danger mt-1">${evt.rejectReason}</div>` : ''}
+                                    <div class="small">${escapeHtml(evt.bookTitle || evt.bookId)} — ${escapeHtml(evt.userName || '')}</div>
+                                    ${evt.rejectReason ? `<div class="small text-danger mt-1">${escapeHtml(evt.rejectReason)}</div>` : ''}
                                 </div>
                                 <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"></button>
                             </div>
@@ -176,15 +281,25 @@
                 window.dispatchEvent(new CustomEvent('library:reservationChanged', { detail: evt }));
             });
 
+            connection.on("BookInventoryChanged", function (evt) {
+                window.dispatchEvent(new CustomEvent('library:inventoryChanged', { detail: evt }));
+            });
+
             connection.start()
-                .then(() => setStatus('connected', 'SignalR: Live'))
+                .then(async () => {
+                    const labels = await joinConfiguredGroups(connection);
+                    setStatus('connected', labels.length ? `SignalR: ${labels.join(', ')}` : 'SignalR: Live');
+                })
                 .catch(() => setStatus('disconnected', 'SignalR: Không kết nối được'));
-        })();
+        }
 
         function copyText(text) {
             navigator.clipboard?.writeText(text);
         }
     </script>
     @await RenderSectionAsync("Scripts", required: false)
+    <script>
+        initRealtimeSignalR();
+    </script>
 </body>
 </html>

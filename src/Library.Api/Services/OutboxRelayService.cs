@@ -1,3 +1,7 @@
+using System.Text.Json;
+using Library.Contracts.Events;
+using Library.Contracts.Messaging;
+using Library.Contracts.Serialization;
 using Library.Data;
 using Microsoft.EntityFrameworkCore;
 
@@ -5,6 +9,9 @@ namespace Library.Api.Services;
 
 public sealed class OutboxRelayService : BackgroundService
 {
+    private static readonly JsonSerializerOptions JsonOptions = LibraryJsonOptions.Default;
+
+    private const int MaxOutboxRetries = 10;
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly IRabbitMqPublisher _publisher;
     private readonly OutboxSignal _signal;
@@ -57,8 +64,9 @@ public sealed class OutboxRelayService : BackgroundService
         var db = scope.ServiceProvider.GetRequiredService<LibraryDbContext>();
 
         var batch = await db.OutboxMessages
-            .Where(m => m.ProcessedAtUtc == null)
-            .OrderBy(m => m.CreatedAtUtc)
+            .Where(m => m.ProcessedAtUtc == null && m.RetryCount < MaxOutboxRetries)
+            .OrderByDescending(m => m.Priority)
+            .ThenBy(m => m.CreatedAtUtc)
             .Take(20)
             .ToListAsync(ct);
 
@@ -73,12 +81,24 @@ public sealed class OutboxRelayService : BackgroundService
         {
             try
             {
-                await _publisher.PublishRawToQueueAsync(
-                    queueName: msg.Destination,
-                    payloadJson: msg.Payload,
-                    correlationId: msg.CorrelationId,
-                    messageId: msg.Id.ToString("N"),
-                    ct: ct);
+                if (string.Equals(msg.Destination, RabbitMqTopology.DomainEventsExchange, StringComparison.Ordinal))
+                {
+                    var domainEvt = JsonSerializer.Deserialize<ReservationDomainEvent>(msg.Payload, JsonOptions);
+                    if (domainEvt is not null)
+                    {
+                        await _publisher.PublishDomainEventAsync(domainEvt, ct);
+                    }
+                }
+                else
+                {
+                    await _publisher.PublishRawToQueueAsync(
+                        queueName: msg.Destination,
+                        payloadJson: msg.Payload,
+                        correlationId: msg.CorrelationId,
+                        messageId: msg.Id.ToString("N"),
+                        priority: msg.Priority,
+                        ct: ct);
+                }
 
                 msg.ProcessedAtUtc = DateTime.UtcNow;
                 msg.LastError = null;

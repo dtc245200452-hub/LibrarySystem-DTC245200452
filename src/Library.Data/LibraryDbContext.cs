@@ -70,8 +70,13 @@ public class LibraryDbContext : DbContext
         {
             r.HasKey(x => x.Id);
             r.Property(x => x.Status).HasConversion<int>();
+            r.Property(x => x.Priority).HasDefaultValue(1);
             r.Property(x => x.RejectReason).HasMaxLength(500);
             r.Property(x => x.CorrelationId).HasMaxLength(100);
+            r.ToTable(t =>
+            {
+                t.HasCheckConstraint("CK_Reservations_Priority_Range", "\"Priority\" >= 1 AND \"Priority\" <= 3");
+            });
 
             r.HasOne(x => x.Book)
                 .WithMany(b => b.Reservations)
@@ -96,6 +101,7 @@ public class LibraryDbContext : DbContext
             o.Property(x => x.Destination).IsRequired().HasMaxLength(150);
             o.Property(x => x.RoutingKey).IsRequired().HasMaxLength(150);
             o.Property(x => x.Payload).IsRequired();
+            o.Property(x => x.Priority).HasDefaultValue((byte)1);
             o.Property(x => x.CorrelationId).HasMaxLength(100);
             o.Property(x => x.LastError).HasMaxLength(1000);
             o.HasIndex(x => x.CreatedAtUtc)

@@ -96,7 +96,8 @@
                                     <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none text-muted font-mono"
                                             title="Click để copy X-Correlation-Id"
                                             aria-label="Sao chép Correlation ID @item.CorrelationId"
-                                            onclick="copyText('@item.CorrelationId')">
+                                            data-correlation-id="@item.CorrelationId"
+                                            onclick="copyText(this.dataset.correlationId)">
                                         <i class="bi bi-link-45deg" aria-hidden="true"></i>@item.CorrelationId
                                     </button>
                                 }
@@ -109,6 +110,13 @@
                             </td>
                             <td class="text-center">
                                 <span id="res-status-@item.Id" class="status-badge @badgeCss">@item.Status</span>
+                                <div class="mt-1">
+                                    @{
+                                        var prioCss = item.Priority switch { 3 => "prio-3", 2 => "prio-2", _ => "prio-1" };
+                                        var prioLabel = item.Priority switch { 3 => "P3 • Khẩn", 2 => "P2 • Cao", _ => "P1 • Thường" };
+                                    }
+                                    <span class="prio-badge @prioCss">@prioLabel</span>
+                                </div>
                             </td>
                             <td id="res-detail-@item.Id">
                                 @if (item.Status == Library.Contracts.Enums.ReservationStatus.Pending)
@@ -190,6 +198,9 @@
 
 @section Scripts {
     <script>
+        // Bài 3 SignalR Group: trang Quản Lý Đặt Mượn tham gia nhóm 'librarians'
+        window.SIGNALR_PAGE_GROUPS = [{ type: 'librarians' }];
+
         const statusClassMap = {
             Pending: 'badge-pending',
             Reserved: 'badge-reserved',
@@ -213,8 +224,8 @@
             }
             if (detail) {
                 detail.innerHTML = evt.rejectReason
-                    ? `<div class="text-danger small"><i class="bi bi-exclamation-triangle me-1"></i>${evt.rejectReason}</div>`
-                    : `<div class="text-success small"><i class="bi bi-broadcast me-1"></i>Vừa cập nhật realtime (${evt.status})</div>`;
+                    ? `<div class="text-danger small"><i class="bi bi-exclamation-triangle me-1"></i>${escapeHtml(evt.rejectReason)}</div>`
+                    : `<div class="text-success small"><i class="bi bi-broadcast me-1"></i>Vừa cập nhật realtime (${escapeHtml(evt.status)})</div>`;
             }
             if (row) {
                 row.classList.remove('row-flash');

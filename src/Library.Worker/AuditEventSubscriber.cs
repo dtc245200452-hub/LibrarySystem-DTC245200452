@@ -1,8 +1,8 @@
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Library.Contracts.Events;
 using Library.Contracts.Messaging;
+using Library.Contracts.Serialization;
 using Library.Data;
 using Library.Data.Entities;
 using Microsoft.EntityFrameworkCore;
@@ -13,11 +13,7 @@ namespace Library.Worker;
 
 public sealed class AuditEventSubscriber : BackgroundService
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNameCaseInsensitive = true,
-        Converters = { new JsonStringEnumConverter() }
-    };
+    private static readonly JsonSerializerOptions JsonOptions = LibraryJsonOptions.Default;
 
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly IConfiguration _config;
@@ -59,6 +55,9 @@ public sealed class AuditEventSubscriber : BackgroundService
         {
             try
             {
+                if (_channel is not null) { try { _channel.Dispose(); } catch { } _channel = null; }
+                if (_connection is not null) { try { _connection.Dispose(); } catch { } _connection = null; }
+
                 _connection = await factory.CreateConnectionAsync(stoppingToken);
                 _channel = await _connection.CreateChannelAsync(cancellationToken: stoppingToken);
 
@@ -124,10 +123,15 @@ public sealed class AuditEventSubscriber : BackgroundService
 
                         await _channel.BasicAckAsync(ea.DeliveryTag, false);
                     }
+                    catch (JsonException jex)
+                    {
+                        _logger.LogWarning(jex, "AuditEventSubscriber received malformed JSON. Discarding.");
+                        await _channel.BasicNackAsync(ea.DeliveryTag, false, requeue: false);
+                    }
                     catch (Exception ex)
                     {
-                        _logger.LogWarning(ex, "AuditEventSubscriber failed to persist event.");
-                        await _channel.BasicNackAsync(ea.DeliveryTag, false, requeue: false);
+                        _logger.LogWarning(ex, "AuditEventSubscriber failed to persist event (transient). Requeuing.");
+                        try { await _channel.BasicNackAsync(ea.DeliveryTag, false, requeue: true); } catch { }
                     }
                 };
 

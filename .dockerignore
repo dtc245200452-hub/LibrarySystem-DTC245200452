@@ -1,0 +1,23 @@
+# Build outputs & IDE caches
+**/bin/
+**/obj/
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+
+# Version control & local secrets
+.git/
+.gitignore
+.env
+.env.*
+
+# Documentation, audit reports & local test artifacts
+docs/
+security-audit/
+scripts/
+tests/
+*.md
+*.bat
+requests.http

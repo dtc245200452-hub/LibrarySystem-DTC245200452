@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Library.Api.Auth;
 using Library.Api.Endpoints;
+using Library.Api.Graphql;
 using Library.Api.Hubs;
 using Library.Api.Middleware;
 using Library.Api.Services;
@@ -15,6 +16,7 @@ using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 
 var builder = WebApplication.CreateBuilder(args);
+builder.WebHost.ConfigureKestrel(k => k.AddServerHeader = false);
 
 // Structured Console Logging (hỗ trợ bật JSON qua biến môi trường Logging:UseJsonConsole=true)
 if (builder.Configuration.GetValue<bool>("Logging:UseJsonConsole"))
@@ -93,6 +95,7 @@ builder.Services.AddDbContext<LibraryDbContext>(options =>
 {
     options.UseNpgsql(connectionString);
 });
+builder.Services.AddScoped<LibraryGraphqlExecutor>();
 
 // 3. Authentication & Authorization (JWT Bearer + X-Api-Key cho Role Librarian)
 var jwtSecret = builder.Configuration["Auth:JwtSecret"] ?? LibrarianAuthConstants.DefaultJwtSecret;
@@ -113,6 +116,20 @@ builder.Services
             ValidIssuer = jwtIssuer,
             ValidAudience = jwtAudience,
             IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtSecret))
+        };
+        // Cho phép SignalR gửi JWT qua query string access_token trên /hubs/reservations
+        options.Events = new JwtBearerEvents
+        {
+            OnMessageReceived = context =>
+            {
+                var accessToken = context.Request.Query["access_token"];
+                var path = context.HttpContext.Request.Path;
+                if (!string.IsNullOrEmpty(accessToken) && path.StartsWithSegments("/hubs/reservations"))
+                {
+                    context.Token = accessToken;
+                }
+                return Task.CompletedTask;
+            }
         };
     })
     .AddScheme<AuthenticationSchemeOptions, ApiKeyAuthenticationHandler>(
@@ -157,12 +174,17 @@ builder.Services.AddHealthChecks()
         tags: new[] { "mq", "ready" })
     .AddCheck<OutboxHealthCheck>("OutboxBacklog", tags: new[] { "outbox", "ready" });
 
-// 7. CORS (hỗ trợ cả REST lẫn SignalR WebSocket từ WebClient)
+// 7. CORS chặt chẽ theo danh sách Origin được phép (hỗ trợ cả REST lẫn SignalR WebSocket)
+var configuredOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>();
+var allowedOrigins = (configuredOrigins is { Length: > 0 })
+    ? configuredOrigins
+    : new[] { "http://localhost:5001", "https://localhost:5001", "http://127.0.0.1:5001" };
+
 builder.Services.AddCors(options =>
 {
     options.AddDefaultPolicy(policy =>
     {
-        policy.SetIsOriginAllowed(_ => true)
+        policy.WithOrigins(allowedOrigins)
               .AllowAnyMethod()
               .AllowAnyHeader()
               .AllowCredentials();
@@ -170,6 +192,15 @@ builder.Services.AddCors(options =>
 });
 
 var app = builder.Build();
+
+// HTTP Security Headers (chống MIME sniffing, Clickjacking, Referrer leakage)
+app.Use(async (context, next) =>
+{
+    context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+    context.Response.Headers["X-Frame-Options"] = "DENY";
+    context.Response.Headers["Referrer-Policy"] = "no-referrer";
+    await next();
+});
 
 app.UseSwagger();
 app.UseSwaggerUI(c =>
@@ -212,6 +243,7 @@ app.MapGroup("/books").WithTags("Books").MapBookEndpoints();
 app.MapGroup("/reservations").WithTags("Reservations").MapReservationEndpoints();
 app.MapGroup("/users").WithTags("Users").MapUserEndpoints();
 app.MapSystemEndpoints();
+app.MapGraphqlEndpoints();
 
 // SignalR Hub
 app.MapHub<ReservationHub>("/hubs/reservations");
@@ -220,10 +252,11 @@ app.MapHub<ReservationHub>("/hubs/reservations");
 app.MapGet("/", () => Results.Ok(new
 {
     system = "Library Reservation System API",
-    version = "2.0-ICTU",
+    version = "2.1-ICTU",
     status = "Running",
     timestamp = DateTime.UtcNow,
     documentation = "/swagger",
+    graphql = "/graphql",
     healthCheck = "/healthz",
     signalRHub = "/hubs/reservations"
 }));

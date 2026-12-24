@@ -1,7 +1,8 @@
+using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Library.Contracts.DTOs;
+using Library.Contracts.Serialization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 
@@ -9,11 +10,7 @@ namespace Library.WebClient.Pages;
 
 public class IndexModel : PageModel
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNameCaseInsensitive = true,
-        Converters = { new JsonStringEnumConverter() }
-    };
+    private static readonly JsonSerializerOptions JsonOptions = LibraryJsonOptions.Default;
 
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly IConfiguration _config;
@@ -96,15 +93,20 @@ public class IndexModel : PageModel
             var client = _httpClientFactory.CreateClient("LibraryApi");
             var response = await client.GetAsync($"/books/{id}");
             var body = await response.Content.ReadAsStringAsync();
-            return Content(body, "application/json", Encoding.UTF8);
+            return new ContentResult
+            {
+                StatusCode = (int)response.StatusCode,
+                Content = body,
+                ContentType = "application/json; charset=utf-8"
+            };
         }
-        catch (Exception ex)
+        catch
         {
-            return StatusCode(502, new { message = ex.Message });
+            return StatusCode(502, new { message = "Không thể kết nối tới Library API." });
         }
     }
 
-    public async Task<IActionResult> OnPostReserveAsync(Guid bookId, Guid userId)
+    public async Task<IActionResult> OnPostReserveAsync(Guid bookId, Guid userId, int priority = 1)
     {
         try
         {
@@ -114,7 +116,7 @@ public class IndexModel : PageModel
             using var request = new HttpRequestMessage(HttpMethod.Post, "/reservations")
             {
                 Content = new StringContent(
-                    JsonSerializer.Serialize(new CreateReservationRequest(bookId, userId)),
+                    JsonSerializer.Serialize(new CreateReservationRequest(bookId, userId, priority)),
                     Encoding.UTF8,
                     "application/json")
             };
@@ -125,7 +127,7 @@ public class IndexModel : PageModel
             {
                 var json = await response.Content.ReadAsStringAsync();
                 var result = JsonSerializer.Deserialize<ReservationStatusResponse>(json, JsonOptions);
-                AlertMessage = $"Đã gửi yêu cầu đặt mượn! Mã đơn: {result?.Id} | CorrelationId: {result?.CorrelationId ?? correlationId}.";
+                AlertMessage = $"Đã gửi yêu cầu đặt mượn (Ưu tiên P{result?.Priority ?? priority})! Mã đơn: {result?.Id} | CorrelationId: {result?.CorrelationId ?? correlationId}.";
                 AlertType = "success";
                 return RedirectToPage("/Reservations");
             }
@@ -153,17 +155,24 @@ public class IndexModel : PageModel
         int publishYear,
         int totalCopies)
     {
+        var token = User.FindFirst("access_token")?.Value;
+        if (User.Identity?.IsAuthenticated != true || !User.IsInRole("Librarian") || string.IsNullOrWhiteSpace(token))
+        {
+            AlertMessage = "Vui lòng đăng nhập tài khoản Thủ thư (nút 'Đăng nhập Thủ thư' trên thanh menu) để thêm sách mới.";
+            AlertType = "warning";
+            return RedirectToPage();
+        }
+
         try
         {
             var client = _httpClientFactory.CreateClient("LibraryApi");
-            var apiKey = _config["Auth:LibrarianApiKey"] ?? "ictu-de20-librarian-key-2026";
             var payload = new CreateBookRequest(title, author, isbn, category, description, publishYear, totalCopies);
 
             using var request = new HttpRequestMessage(HttpMethod.Post, "/books")
             {
                 Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json")
             };
-            request.Headers.Add("X-Api-Key", apiKey);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
             var response = await client.SendAsync(request);
             if (response.IsSuccessStatusCode)
@@ -180,7 +189,8 @@ public class IndexModel : PageModel
         }
         catch (Exception ex)
         {
-            AlertMessage = $"Lỗi kết nối khi thêm sách: {ex.Message}";
+            _logger.LogError(ex, "Error adding book");
+            AlertMessage = "Lỗi kết nối khi thêm sách vào Library API.";
             AlertType = "danger";
         }
 

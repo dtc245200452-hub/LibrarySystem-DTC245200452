@@ -6,5 +6,6 @@ public record ReservationCreatedEvent(
     Guid BookId,
     Guid UserId,
     string? CorrelationId = null,
-    DateTime CreatedAtUtc = default
+    DateTime CreatedAtUtc = default,
+    int Priority = 1
 );

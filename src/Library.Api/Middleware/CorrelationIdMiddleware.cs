@@ -1,10 +1,15 @@
+using System.Text.RegularExpressions;
+
 namespace Library.Api.Middleware;
 
-public class CorrelationIdMiddleware
+public partial class CorrelationIdMiddleware
 {
     public const string HeaderKey = "X-Correlation-Id";
     private readonly RequestDelegate _next;
     private readonly ILogger<CorrelationIdMiddleware> _logger;
+
+    [GeneratedRegex("^[A-Za-z0-9\\-_]{1,64}$", RegexOptions.Compiled)]
+    private static partial Regex SafeCorrelationIdRegex();
 
     public CorrelationIdMiddleware(RequestDelegate next, ILogger<CorrelationIdMiddleware> logger)
     {
@@ -14,11 +19,10 @@ public class CorrelationIdMiddleware
 
     public async Task InvokeAsync(HttpContext context)
     {
-        var correlationId = context.Request.Headers[HeaderKey].FirstOrDefault();
-        if (string.IsNullOrWhiteSpace(correlationId))
-        {
-            correlationId = Guid.NewGuid().ToString("N");
-        }
+        var rawCorrelationId = context.Request.Headers[HeaderKey].FirstOrDefault();
+        var correlationId = !string.IsNullOrWhiteSpace(rawCorrelationId) && SafeCorrelationIdRegex().IsMatch(rawCorrelationId)
+            ? rawCorrelationId
+            : Guid.NewGuid().ToString("N");
 
         context.Items[HeaderKey] = correlationId;
         context.Response.Headers[HeaderKey] = correlationId;

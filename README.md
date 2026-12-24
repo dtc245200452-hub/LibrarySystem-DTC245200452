@@ -65,7 +65,7 @@ Tài liệu Swagger UI tương tác: `http://localhost:5000/swagger` (hỗ trợ
 | :--- | :---: | :--- | :---: | :--- |
 | **Core** | `GET` | `/books` | Public | Tra cứu danh sách sách (hỗ trợ `search`, `category`) |
 | **Core** | `GET` | `/books/{id}` | Public | Tra cứu chi tiết 1 cuốn sách |
-| **Core** | `POST` | `/reservations` | Public | Gửi đặt mượn (Transactional Outbox, trả `202 Accepted`) |
+| **Core** | `POST` | `/reservations` | Public | Gửi đặt mượn (Transactional Outbox, hỗ trợ `priority` 1–3, trả `202 Accepted`) |
 | **Core** | `GET` | `/reservations/{id}` | Public | Tra cứu trạng thái 1 yêu cầu đặt mượn |
 | **Core** | `GET` | `/users/{userId}/reservations` | Public | Tra cứu danh sách sách đang mượn/đã đặt của 1 độc giả |
 | **Bổ trợ** | `GET` | `/users`, `/books/categories`, `/reservations` | Public | Nạp danh sách động cho Web Client |
@@ -76,7 +76,8 @@ Tài liệu Swagger UI tương tác: `http://localhost:5000/swagger` (hỗ trợ
 | **Thủ thư** | `POST` | `/books` | `Librarian` | Thêm đầu sách mới vào kho thư viện |
 | **Giám sát** | `GET` | `/audit-logs`, `/stats` | `Librarian` | Nhật ký sự kiện Pub/Sub & thống kê tổng quan |
 | **Vận hành** | `GET` | `/healthz` | Public | Health check `PostgreSQL`, `RabbitMQ` (Singleton), `OutboxBacklog` |
-| **Realtime** | `WS` | `/hubs/reservations` | Public | SignalR Hub phát `ReservationStatusChanged` |
+| **Realtime** | `WS` | `/hubs/reservations` | Public | SignalR Hub phân kênh theo Group (`catalog`, `user:{userId}`, `librarians`) |
+| **GraphQL** | `POST` | `/graphql` | Public | Truy vấn linh hoạt chọn trường & lồng quan hệ (`books`, `book`, `users`, `reservations`, `summary`) |
 
 ---
 

@@ -1,19 +1,15 @@
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Library.Contracts.Events;
 using Library.Contracts.Messaging;
+using Library.Contracts.Serialization;
 using RabbitMQ.Client;
 
 namespace Library.Worker.Services;
 
 public sealed class WorkerEventPublisher : IAsyncDisposable
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        Converters = { new JsonStringEnumConverter() }
-    };
+    private static readonly JsonSerializerOptions JsonOptions = LibraryJsonOptions.Default;
 
     private readonly IConfiguration _config;
     private readonly ILogger<WorkerEventPublisher> _logger;
@@ -33,6 +29,9 @@ public sealed class WorkerEventPublisher : IAsyncDisposable
         {
             return;
         }
+
+        if (_channel is not null) { try { _channel.Dispose(); } catch { } _channel = null; }
+        if (_connection is not null) { try { _connection.Dispose(); } catch { } _connection = null; }
 
         var host = _config["RabbitMQ:HostName"] ?? "localhost";
         var port = int.TryParse(_config["RabbitMQ:Port"], out var p) ? p : 5672;

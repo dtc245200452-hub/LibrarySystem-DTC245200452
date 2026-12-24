@@ -25,7 +25,7 @@ public sealed class FakeRabbitMqPublisher : IRabbitMqPublisher
 {
     public List<ReservationDomainEvent> PublishedEvents { get; } = new();
 
-    public Task PublishRawToQueueAsync(string queueName, string payloadJson, string? correlationId, string? messageId = null, CancellationToken ct = default)
+    public Task PublishRawToQueueAsync(string queueName, string payloadJson, string? correlationId, string? messageId = null, byte priority = 1, CancellationToken ct = default)
         => Task.CompletedTask;
 
     public Task PublishDomainEventAsync(ReservationDomainEvent domainEvent, CancellationToken ct = default)
@@ -210,5 +210,129 @@ public class ApiIntegrationAndAuthTests : IClassFixture<LibraryApiTestFactory>
 
         var bookAfter = await _client.GetFromJsonAsync<BookDetailDto>($"/books/{book.Id}", JsonOptions);
         Assert.Equal(copiesBefore, bookAfter!.AvailableCopies);
+    }
+
+    [Fact]
+    public async Task PostReservation_WithPriority_ShouldPersistPriorityAndRejectOutOfRange()
+    {
+        // Valid priority = 3 (Khẩn)
+        var validReq = new HttpRequestMessage(HttpMethod.Post, "/reservations")
+        {
+            Content = JsonContent.Create(new CreateReservationRequest(LibraryDbContext.SeedBook5Id, LibraryDbContext.SeedUser4Id, Priority: 3))
+        };
+        validReq.Headers.Add("X-Correlation-Id", "xunit-prio-3");
+
+        var validRes = await _client.SendAsync(validReq);
+        Assert.Equal(HttpStatusCode.Accepted, validRes.StatusCode);
+
+        var created = await validRes.Content.ReadFromJsonAsync<ReservationStatusResponse>(JsonOptions);
+        Assert.NotNull(created);
+        Assert.Equal(3, created!.Priority);
+
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<LibraryDbContext>();
+            var resEntity = await db.Reservations.AsNoTracking().FirstAsync(r => r.Id == created.Id);
+            var outboxEntity = await db.OutboxMessages.AsNoTracking().FirstAsync(o => o.CorrelationId == "xunit-prio-3");
+            Assert.Equal(3, resEntity.Priority);
+            Assert.Equal((byte)3, outboxEntity.Priority);
+        }
+
+        // Invalid priority = 9 -> 400 BadRequest
+        var badRes = await _client.PostAsJsonAsync("/reservations",
+            new CreateReservationRequest(LibraryDbContext.SeedBook5Id, LibraryDbContext.SeedUser4Id, Priority: 9));
+        Assert.Equal(HttpStatusCode.BadRequest, badRes.StatusCode);
+    }
+
+    [Fact]
+    public async Task GraphqlEndpoint_ShouldSupportFieldSelectionAuthZAndValidation()
+    {
+        // 1. Public books query without over-fetching
+        var gqlRes = await _client.PostAsJsonAsync("/graphql", new
+        {
+            query = "{ books(availableOnly: true) { id title availableCopies } }"
+        });
+        Assert.Equal(HttpStatusCode.OK, gqlRes.StatusCode);
+
+        var raw = await gqlRes.Content.ReadAsStringAsync();
+        using (var doc = JsonDocument.Parse(raw))
+        {
+            var data = doc.RootElement.GetProperty("data");
+            var firstBook = data.GetProperty("books")[0];
+            Assert.True(firstBook.TryGetProperty("title", out _));
+            Assert.False(firstBook.TryGetProperty("description", out _)); // No over-fetching
+        }
+
+        // 2. Anonymous query on protected 'summary' -> returns authorization error
+        var unauthSummary = await _client.PostAsJsonAsync("/graphql", new { query = "{ summary { totalBooks } }" });
+        Assert.Equal(HttpStatusCode.OK, unauthSummary.StatusCode);
+        var unauthRaw = await unauthSummary.Content.ReadAsStringAsync();
+        Assert.Contains("yêu cầu quyền Thủ thư", unauthRaw);
+
+        // 3. Librarian query on 'summary' & 'users' -> succeeds
+        using var libGqlReq = new HttpRequestMessage(HttpMethod.Post, "/graphql")
+        {
+            Content = JsonContent.Create(new { query = "{ summary { totalBooks totalUsers } users(role: \"Reader\") { studentCode } }" })
+        };
+        libGqlReq.Headers.Add(LibrarianAuthConstants.ApiKeyHeaderName, LibrarianAuthConstants.DefaultApiKey);
+        var libGqlRes = await _client.SendAsync(libGqlReq);
+        Assert.Equal(HttpStatusCode.OK, libGqlRes.StatusCode);
+        using (var libDoc = JsonDocument.Parse(await libGqlRes.Content.ReadAsStringAsync()))
+        {
+            Assert.True(libDoc.RootElement.GetProperty("data").GetProperty("summary").GetProperty("totalBooks").GetInt32() >= 8);
+            Assert.True(libDoc.RootElement.GetProperty("data").GetProperty("users").GetArrayLength() >= 5);
+        }
+
+        // 4. Empty query -> 400 BadRequest
+        var emptyRes = await _client.PostAsJsonAsync("/graphql", new { query = "" });
+        Assert.Equal(HttpStatusCode.BadRequest, emptyRes.StatusCode);
+
+        // 5. Unknown field -> errors array populated
+        var invalidFieldRes = await _client.PostAsJsonAsync("/graphql", new { query = "{ books { unknownField } }" });
+        Assert.Equal(HttpStatusCode.OK, invalidFieldRes.StatusCode);
+        var invalidRaw = await invalidFieldRes.Content.ReadAsStringAsync();
+        Assert.Contains("errors", invalidRaw);
+        Assert.Contains("unknownField", invalidRaw);
+    }
+
+    [Fact]
+    public async Task GraphqlEndpoint_DepthLimitAndIntOverflow_ShouldReturnSafeErrors()
+    {
+        // Deep nesting > MaxDepth (5) -> safe GraphQL error, NOT StackOverflowException
+        var deepRes = await _client.PostAsJsonAsync("/graphql", new
+        {
+            query = "{ a { b { c { d { e { f { g } } } } } } }"
+        });
+        Assert.Equal(HttpStatusCode.OK, deepRes.StatusCode);
+        var deepRaw = await deepRes.Content.ReadAsStringAsync();
+        Assert.Contains("Độ sâu lồng nhau", deepRaw);
+
+        // 64-bit integer overflow -> safe GraphQL error, NOT HTTP 500
+        var overflowRes = await _client.PostAsJsonAsync("/graphql", new
+        {
+            query = "{ reservations(limit: 999999999999999999) { id } }"
+        });
+        Assert.Equal(HttpStatusCode.OK, overflowRes.StatusCode);
+        var overflowRaw = await overflowRes.Content.ReadAsStringAsync();
+        Assert.Contains("vượt quá phạm vi 32-bit", overflowRaw);
+    }
+
+    [Fact]
+    public async Task SecurityHeaders_Cors_And_CorrelationIdSanitization_ShouldBeEnforced()
+    {
+        // 1. Malicious X-Correlation-Id is sanitized to a fresh safe GUID
+        using var req = new HttpRequestMessage(HttpMethod.Get, "/books");
+        req.Headers.Add("X-Correlation-Id", "bad'\"><script>alert(1)</script>");
+        req.Headers.Add("Origin", "https://evil.example");
+        var res = await _client.SendAsync(req);
+
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        Assert.Equal("nosniff", res.Headers.GetValues("X-Content-Type-Options").First());
+        Assert.Equal("DENY", res.Headers.GetValues("X-Frame-Options").First());
+        Assert.False(res.Headers.Contains("Access-Control-Allow-Origin")); // Untrusted origin rejected
+
+        var echoedCorr = res.Headers.GetValues("X-Correlation-Id").First();
+        Assert.DoesNotContain("<script>", echoedCorr);
+        Assert.Matches("^[A-Za-z0-9\\-_]{1,64}$", echoedCorr);
     }
 }

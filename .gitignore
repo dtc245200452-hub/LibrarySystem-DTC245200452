@@ -49,5 +49,18 @@ Thumbs.db
 
 # Environment files với thông tin nhạy cảm (không commit lên Git)
 .env
+.env.*
 # Ngoại lệ: Cho phép commit file mẫu .env.example
 !.env.example
+
+# Security audit reports, keys, certificates, local docs & backup dumps
+security-audit/
+docs/GIAI_THICH_TU_CON_SO_0.md
+*.docx
+*.doc
+*.pem
+*.key
+*.pfx
+*.p12
+*.bak
+*.log

@@ -1,8 +1,8 @@
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Library.Contracts.Events;
 using Library.Contracts.Messaging;
+using Library.Contracts.Serialization;
 using Library.Worker.Services;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
@@ -11,11 +11,7 @@ namespace Library.Worker;
 
 public sealed class ReservationConsumer : BackgroundService
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNameCaseInsensitive = true,
-        Converters = { new JsonStringEnumConverter() }
-    };
+    private static readonly JsonSerializerOptions JsonOptions = LibraryJsonOptions.Default;
 
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly WorkerEventPublisher _eventPublisher;
@@ -63,10 +59,46 @@ public sealed class ReservationConsumer : BackgroundService
         {
             try
             {
+                if (_channel is not null) { try { _channel.Dispose(); } catch { } _channel = null; }
+                if (_connection is not null) { try { _connection.Dispose(); } catch { } _connection = null; }
+
                 _logger.LogInformation("Connecting to RabbitMQ at {Host}:{Port}...", host, port);
                 _connection = await factory.CreateConnectionAsync(stoppingToken);
                 _channel = await _connection.CreateChannelAsync(cancellationToken: stoppingToken);
                 _logger.LogInformation("ReservationConsumer connected to RabbitMQ.");
+
+                await _channel.ExchangeDeclareAsync(
+                    exchange: RabbitMqTopology.DeadLetterExchange,
+                    type: ExchangeType.Direct,
+                    durable: true,
+                    autoDelete: false,
+                    cancellationToken: stoppingToken);
+
+                await _channel.QueueDeclareAsync(
+                    queue: dlqQueue,
+                    durable: true,
+                    exclusive: false,
+                    autoDelete: false,
+                    cancellationToken: stoppingToken);
+
+                await _channel.QueueBindAsync(
+                    queue: dlqQueue,
+                    exchange: RabbitMqTopology.DeadLetterExchange,
+                    routingKey: dlqQueue,
+                    cancellationToken: stoppingToken);
+
+                var queueArgs = RabbitMqTopology.CreateWorkQueueArguments(queueName);
+
+                await _channel.QueueDeclareAsync(
+                    queue: queueName,
+                    durable: true,
+                    exclusive: false,
+                    autoDelete: false,
+                    arguments: queueArgs,
+                    cancellationToken: stoppingToken);
+
+                await _channel.BasicQosAsync(prefetchSize: 0, prefetchCount: 1, global: false, cancellationToken: stoppingToken);
+                _logger.LogInformation("Listening on queue '{Queue}' (DLQ: '{Dlq}', MaxRetry: {MaxRetry})...", queueName, dlqQueue, maxRetryCount);
                 break;
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -75,7 +107,7 @@ public sealed class ReservationConsumer : BackgroundService
             }
             catch (Exception ex)
             {
-                _logger.LogWarning("RabbitMQ not ready ({Message}). Retrying in 3s...", ex.Message);
+                _logger.LogWarning("RabbitMQ setup/connect failed ({Message}). Retrying in 3s...", ex.Message);
                 await Task.Delay(3000, stoppingToken);
             }
         }
@@ -85,43 +117,6 @@ public sealed class ReservationConsumer : BackgroundService
             return;
         }
 
-        await _channel.ExchangeDeclareAsync(
-            exchange: RabbitMqTopology.DeadLetterExchange,
-            type: ExchangeType.Direct,
-            durable: true,
-            autoDelete: false,
-            cancellationToken: stoppingToken);
-
-        await _channel.QueueDeclareAsync(
-            queue: dlqQueue,
-            durable: true,
-            exclusive: false,
-            autoDelete: false,
-            cancellationToken: stoppingToken);
-
-        await _channel.QueueBindAsync(
-            queue: dlqQueue,
-            exchange: RabbitMqTopology.DeadLetterExchange,
-            routingKey: dlqQueue,
-            cancellationToken: stoppingToken);
-
-        var queueArgs = new Dictionary<string, object?>
-        {
-            { "x-dead-letter-exchange", RabbitMqTopology.DeadLetterExchange },
-            { "x-dead-letter-routing-key", dlqQueue }
-        };
-
-        await _channel.QueueDeclareAsync(
-            queue: queueName,
-            durable: true,
-            exclusive: false,
-            autoDelete: false,
-            arguments: queueArgs,
-            cancellationToken: stoppingToken);
-
-        await _channel.BasicQosAsync(prefetchSize: 0, prefetchCount: 1, global: false, cancellationToken: stoppingToken);
-        _logger.LogInformation("Listening on queue '{Queue}' (DLQ: '{Dlq}', MaxRetry: {MaxRetry})...", queueName, dlqQueue, maxRetryCount);
-
         var consumer = new AsyncEventingBasicConsumer(_channel);
         consumer.ReceivedAsync += async (_, ea) =>
         {
@@ -129,16 +124,18 @@ public sealed class ReservationConsumer : BackgroundService
             var json = Encoding.UTF8.GetString(bodyBytes);
             var correlationId = ea.BasicProperties?.CorrelationId ?? "N/A";
             var retryCount = ExtractRetryCount(ea.BasicProperties?.Headers);
+            var msgPriority = ea.BasicProperties?.Priority ?? 1;
 
             using (_logger.BeginScope(new Dictionary<string, object>
             {
                 ["ServiceName"] = "Library.Worker",
                 ["CorrelationId"] = correlationId,
                 ["DeliveryTag"] = ea.DeliveryTag,
-                ["RetryCount"] = retryCount
+                ["RetryCount"] = retryCount,
+                ["Priority"] = msgPriority
             }))
             {
-                _logger.LogInformation("[CorrelationId: {CorrelationId}] Received message (Retry={RetryCount})", correlationId, retryCount);
+                _logger.LogInformation("[CorrelationId: {CorrelationId}] Received message (Priority={Priority}, Retry={RetryCount})", correlationId, msgPriority, retryCount);
 
                 ReservationCreatedEvent? evt;
                 try
@@ -195,6 +192,7 @@ public sealed class ReservationConsumer : BackgroundService
                             var props = new BasicProperties
                             {
                                 Persistent = true,
+                                Priority = (byte)Math.Clamp(evt.Priority, 1, RabbitMqTopology.MaxPriority),
                                 ContentType = "application/json",
                                 CorrelationId = correlationId,
                                 MessageId = ea.BasicProperties?.MessageId ?? evt.MessageId.ToString("N"),
@@ -213,8 +211,8 @@ public sealed class ReservationConsumer : BackgroundService
                         }
                         catch (Exception pubEx)
                         {
-                            _logger.LogError(pubEx, "Failed to republish retry message; Nacking to DLQ.");
-                            await _channel.BasicNackAsync(ea.DeliveryTag, multiple: false, requeue: false);
+                            _logger.LogError(pubEx, "Failed to republish retry message; requeuing to avoid premature DLQ.");
+                            try { await _channel.BasicNackAsync(ea.DeliveryTag, multiple: false, requeue: true); } catch { }
                         }
                     }
                     else
