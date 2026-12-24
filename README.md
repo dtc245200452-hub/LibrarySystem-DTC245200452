@@ -13,9 +13,10 @@
 
 Hệ thống thư viện phân tán cho phép độc giả tra cứu danh mục & chi tiết sách, theo dõi tồn kho khả dụng và gửi yêu cầu đặt mượn bất đồng bộ. Kiến trúc đóng gói gọn trong **5 container Docker** (`postgres`, `rabbitmq`, `library-api`, `reservation-worker`, `web-client`), kết hợp **3 mô hình trao đổi thông điệp (MEP)**:
 
-1. **Request–Response (REST Minimal API):** Tra cứu sách, lịch sử độc giả, gửi lệnh đặt/hủy/mượn/trả và kiểm tra sức khỏe `/healthz`.
-2. **Asynchronous Point-to-Point Work Queue (RabbitMQ + Transactional Outbox):** `POST /reservations` lưu nguyên tử `Reservation(Pending)` và `OutboxMessage` trong cùng Transaction PostgreSQL -> `OutboxRelayService` đẩy vào queue `book-reservations` -> `ReservationConsumer` xử lý tuần tự (`PrefetchCount = 1`, `Manual ACK`), có **Bounded Retry 3 lần (Exponential Backoff)** và **Dead-Letter Queue (`book-reservations.dlq`)**.
-3. **Event-Driven Pub/Sub + Realtime Push (Topic Exchange `library.events` + SignalR):** Mọi chuyển đổi trạng thái được phát lên `library.events` (`reservation.*`), phân phối đồng thời tới `AuditEventSubscriber` (lưu `AuditLogs`) và `RealtimeNotificationSubscriber` (đẩy qua SignalR Hub `/hubs/reservations` lên trình duyệt không cần F5).
+1. **Request–Response (REST Minimal API & GraphQL):** Tra cứu sách, lịch sử độc giả, truy vấn GraphQL chọn trường linh hoạt (`POST /graphql` có giới hạn độ sâu/kích thước), gửi lệnh đặt/hủy/mượn/trả và kiểm tra sức khỏe `/healthz`.
+2. **Asynchronous Point-to-Point Work Queue (RabbitMQ Priority Queue + Transactional Outbox):** `POST /reservations` lưu nguyên tử `Reservation(Pending, Priority 1–3)` và `OutboxMessage` trong cùng Transaction PostgreSQL -> `OutboxRelayService` đẩy vào queue `book-reservations` (`x-max-priority: 3`) -> `ReservationConsumer` xử lý tuần tự (`PrefetchCount = 1`, `Manual ACK`), có **Bounded Retry 3 lần (Exponential Backoff)** và **Dead-Letter Queue (`book-reservations.dlq`)**.
+3. **Event-Driven Pub/Sub + Realtime Push (Topic Exchange `library.events` + SignalR Groups):** Mọi chuyển đổi trạng thái được phát qua Outbox lên `library.events` (`reservation.*`), phân phối đồng thời tới `AuditEventSubscriber` (lưu `AuditLogs`) và `RealtimeNotificationSubscriber` (đẩy qua SignalR Hub `/hubs/reservations` theo các Group `catalog`, `user:{userId}`, `librarians` lên trình duyệt không cần F5).
+4. **Bảo mật & Vận hành:** WebClient xác thực Thủ thư bằng JWT lưu trong Cookie `HttpOnly; SameSite=Lax`, CORS theo allowlist, HTTP Security Headers (`nosniff`, `X-Frame-Options`, `Referrer-Policy`), ẩn banner Kestrel, 3 Dockerfile non-root kèm `.dockerignore` và CI bảo mật GitHub Actions.
 
 ---
 
@@ -76,8 +77,8 @@ Tài liệu Swagger UI tương tác: `http://localhost:5000/swagger` (hỗ trợ
 | **Thủ thư** | `POST` | `/books` | `Librarian` | Thêm đầu sách mới vào kho thư viện |
 | **Giám sát** | `GET` | `/audit-logs`, `/stats` | `Librarian` | Nhật ký sự kiện Pub/Sub & thống kê tổng quan |
 | **Vận hành** | `GET` | `/healthz` | Public | Health check `PostgreSQL`, `RabbitMQ` (Singleton), `OutboxBacklog` |
-| **Realtime** | `WS` | `/hubs/reservations` | Public | SignalR Hub phân kênh theo Group (`catalog`, `user:{userId}`, `librarians`) |
-| **GraphQL** | `POST` | `/graphql` | Public | Truy vấn linh hoạt chọn trường & lồng quan hệ (`books`, `book`, `users`, `reservations`, `summary`) |
+| **Realtime** | `WS` | `/hubs/reservations` | Public / `Librarian` | SignalR Hub phân kênh theo Group (`catalog`, `user:{userId}` công khai; `librarians` yêu cầu quyền `Librarian`) |
+| **GraphQL** | `POST` | `/graphql` | Public / `Librarian` | Chọn trường & lồng quan hệ (`books`, `book`, `reservations` công khai; `summary`, `users` yêu cầu quyền `Librarian`) |
 
 ---
 
@@ -100,7 +101,8 @@ docker compose ps
 ```
 
 ### Địa chỉ truy cập
-- **Web Client (Razor Pages + SignalR):** `http://localhost:5001`
+- **Web Client (Razor Pages + SignalR, 100% offline assets):** `http://localhost:5001` *(dùng nút **Đăng nhập Thủ thư** trên thanh menu với tài khoản `librarian` để thao tác Giao sách, Nhận trả, Thêm sách và Giám sát)*
+- **GraphQL Explorer (100% offline):** `http://localhost:5001/GraphqlExplorer`
 - **Swagger UI:** `http://localhost:5000/swagger`
 - **Health Check:** `http://localhost:5000/healthz`
 - **RabbitMQ Management:** `http://localhost:15672` (hoặc `15673` nếu đổi cổng qua `.env`) — `guest` / `guest`
@@ -142,21 +144,22 @@ dotnet test LibrarySystem.sln -c Release
 
 ```text
 LibrarySystem-DTC245200452/
+├── .github/workflows/             # CI bảo mật & kiểm thử tự động (ci-security.yml, codeql.yml)
 ├── src/
-│   ├── Library.Contracts/         # DTOs, Enums (7 trạng thái), Events, RabbitMqTopology
+│   ├── Library.Contracts/         # DTOs, Enums (7 trạng thái), Events, RabbitMqTopology, LibraryJsonOptions
 │   ├── Library.Data/              # 6 Entities 3NF, LibraryDbContext (Seed ICTU), EF Core Migrations
-│   ├── Library.Api/               # Minimal API, OutboxRelay, Auth (JWT+ApiKey), SignalR Hub, HealthChecks
-│   ├── Library.Worker/            # ReservationConsumer (Retry+DLQ), HoldExpirationSweeper, AuditEventSubscriber
-│   └── Library.WebClient/         # Razor Pages hiện đại, Modal chi tiết sách, SignalR, SystemMonitor
+│   ├── Library.Api/               # Minimal API, GraphQL, OutboxRelay, Auth (JWT+ApiKey), SignalR Groups, HealthChecks
+│   ├── Library.Worker/            # ReservationConsumer (Priority/Retry/DLQ), HoldExpirationSweeper, AuditEventSubscriber
+│   └── Library.WebClient/         # Razor Pages (offline assets), Auth Cookie/JWT, SignalR, SystemMonitor, GraphqlExplorer
 ├── tests/
-│   └── Library.Tests/             # xUnit Unit & Integration Tests (SQLite + WebApplicationFactory)
-├── scripts/                       # 6 script PowerShell (start-and-check, TN1..TN4, race-condition)
-├── docs/
-│   ├── Bao_Cao_BTL_De20_NguyenTuanDat_DTC245200452.docx  # Quyển Báo cáo BTL chuẩn ICTU
-│   └── DEMO_AND_VIVA_GUIDE.md     # Kịch bản demo 10 phút & 12 câu hỏi vấn đáp
+│   ├── Library.Tests/             # xUnit Unit & Integration Tests (13/13 Passed)
+│   ├── Library.IntegrationTests/  # Kiểm thử tích hợp PostgreSQL & RabbitMQ (Testcontainers)
+│   └── Library.E2ETests/          # Kiểm thử E2E giao diện WebClient
+├── scripts/                       # Scripts PowerShell & .bat (start-and-check, TN1..TN4, race-condition, k6, ZAP)
 ├── docker-compose.yml             # Điều phối 5 container kèm healthchecks & tham số hóa cổng
+├── .dockerignore                  # Loại trừ bin/obj/.git/.env/docs khỏi Docker build context
 ├── .env.example                   # Biến môi trường mẫu
-├── requests.http                  # Bộ request HTTP mẫu
+├── requests.http                  # Bộ request HTTP & GraphQL mẫu
 ├── DEVLOG.md / PROGRESS_LOG.md    # Nhật ký phát triển & kết quả thực nghiệm
 └── LibrarySystem.sln
 ```
