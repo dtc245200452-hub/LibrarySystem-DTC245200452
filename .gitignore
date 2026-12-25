@@ -55,6 +55,7 @@ Thumbs.db
 
 # Security audit reports, keys, certificates, local docs & backup dumps
 security-audit/
+.unslop-anything/
 docs/GIAI_THICH_TU_CON_SO_0.md
 *.docx
 *.doc

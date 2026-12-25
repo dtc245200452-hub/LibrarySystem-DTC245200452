@@ -2,19 +2,23 @@
 @model IndexModel
 @{
     ViewData["Title"] = "Kho Sách Thư Viện";
+    var isLibrarian = User.Identity?.IsAuthenticated == true && User.IsInRole("Librarian");
 }
 
 <div class="row align-items-center mb-4">
     <div class="col-md-7">
-        <h2 class="fw-bold mb-1"><i class="bi bi-journals text-primary me-2"></i>Kho Sách Thư Viện ICTU</h2>
-        <p class="text-muted mb-0">Tra cứu đầu sách, xem chi tiết tồn kho và gửi yêu cầu đặt mượn bất đồng bộ qua Transactional Outbox + RabbitMQ.</p>
+        <h2 class="fw-bold mb-1"><i class="bi bi-journals text-primary me-2" aria-hidden="true"></i>Kho sách thư viện ICTU</h2>
+        <p class="text-muted mb-0">Tra cứu tồn kho khả dụng và gửi yêu cầu đặt mượn bất đồng bộ.</p>
     </div>
     <div class="col-md-5 text-md-end mt-3 mt-md-0 d-flex justify-content-md-end gap-2">
-        <button type="button" class="btn btn-outline-dark" data-bs-toggle="modal" data-bs-target="#addBookModal">
-            <i class="bi bi-plus-lg me-1"></i>Thủ thư thêm sách
-        </button>
-        <a asp-page="/Reservations" class="btn btn-primary">
-            <i class="bi bi-broadcast me-1"></i>Theo dõi Đặt mượn
+        @if (isLibrarian)
+        {
+            <button type="button" class="btn btn-outline-dark text-nowrap" data-bs-toggle="modal" data-bs-target="#addBookModal">
+                <i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Thêm sách
+            </button>
+        }
+        <a asp-page="/Reservations" class="btn btn-primary text-nowrap">
+            <i class="bi bi-broadcast me-1" aria-hidden="true"></i>Theo dõi đặt mượn
         </a>
     </div>
 </div>
@@ -87,24 +91,24 @@
                             </td>
                             <td>@book.Author</td>
                             <td><span class="badge bg-light text-dark border">@book.Category</span></td>
-                            <td class="text-center text-muted">@book.PublishYear</td>
+                            <td class="text-center text-muted tabular-nums">@book.PublishYear</td>
                             <td class="text-center">
                                 <span id="avail-badge-@book.Id"
-                                      class="badge @(book.AvailableCopies > 0 ? "bg-success" : "bg-danger") px-3 py-2 fs-6">
+                                      class="status-badge tabular-nums @(book.AvailableCopies > 0 ? "badge-reserved" : "badge-rejected")">
                                     <span class="avail-num">@book.AvailableCopies</span> / @book.TotalCopies bản
                                 </span>
                             </td>
-                            <td class="text-end">
+                            <td class="text-end text-nowrap">
                                 <button type="button" class="btn btn-sm btn-outline-secondary me-1"
                                         onclick="openBookDetail('@book.Id')">
-                                    <i class="bi bi-eye me-1"></i>Chi tiết
+                                    <i class="bi bi-eye me-1" aria-hidden="true"></i>Chi tiết
                                 </button>
                                 <button type="button" class="btn btn-sm btn-success"
                                         data-bs-toggle="modal"
                                         data-bs-target="#reserveModal"
                                         data-book-id="@book.Id"
                                         data-book-title="@book.Title">
-                                    <i class="bi bi-bookmark-plus me-1"></i>Đặt Mượn
+                                    <i class="bi bi-bookmark-plus me-1" aria-hidden="true"></i>Đặt mượn
                                 </button>
                             </td>
                         </tr>
@@ -171,7 +175,7 @@
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Hủy</button>
-                    <button type="submit" class="btn btn-success"><i class="bi bi-send me-1"></i>Gửi Yêu Cầu</button>
+                    <button type="submit" id="btnSubmitReserve" class="btn btn-success"><i class="bi bi-send me-1" aria-hidden="true"></i>Gửi yêu cầu</button>
                 </div>
             </form>
         </div>
@@ -277,6 +281,14 @@
         // Bài 3 SignalR Group: trang Kho Sách chỉ nghe nhóm 'catalog' (BookInventoryChanged)
         window.SIGNALR_PAGE_GROUPS = [{ type: 'catalog' }];
 
+        const reserveForm = reserveModal.querySelector('form');
+        if (reserveForm) {
+            reserveForm.addEventListener('submit', function () {
+                const btn = document.getElementById('btnSubmitReserve');
+                if (btn) { btn.disabled = true; btn.textContent = 'Đang gửi...'; }
+            });
+        }
+
         function updateBookInventoryUI(evt) {
             if (!evt || !evt.bookId || evt.availableCopies === null || evt.availableCopies === undefined) return;
             const badge = document.getElementById('avail-badge-' + evt.bookId);
@@ -284,7 +296,7 @@
             if (badge) {
                 const numSpan = badge.querySelector('.avail-num');
                 if (numSpan) numSpan.textContent = evt.availableCopies;
-                badge.className = 'badge ' + (evt.availableCopies > 0 ? 'bg-success' : 'bg-danger') + ' px-3 py-2 fs-6';
+                badge.className = 'status-badge tabular-nums ' + (evt.availableCopies > 0 ? 'badge-reserved' : 'badge-rejected');
             }
             if (row) {
                 row.classList.remove('row-flash');

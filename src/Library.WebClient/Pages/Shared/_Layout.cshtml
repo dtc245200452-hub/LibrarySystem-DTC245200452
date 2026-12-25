@@ -15,35 +15,42 @@
     <link rel="stylesheet" href="~/lib/bootstrap-icons/bootstrap-icons.min.css" />
     <style>
         :root {
-            --bg-surface: #f4f6fb;
+            --bg-surface: #f8fafc;
             --brand-navy: #0f172a;
-            --brand-indigo: #4f46e5;
+            --brand-indigo: #4338ca;
             --brand-emerald: #059669;
             --card-border: #e2e8f0;
+            --focus-ring: #4f46e5;
         }
         body {
             background-color: var(--bg-surface);
             font-family: 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
-            color: #1e293b;
+            color: #0f172a;
             min-height: 100vh;
             display: flex;
             flex-direction: column;
         }
         code, .font-mono { font-family: 'Cascadia Mono', Consolas, 'Courier New', monospace; }
+        .tabular-nums { font-variant-numeric: tabular-nums; }
+        a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+            outline: 2px solid var(--focus-ring);
+            outline-offset: 2px;
+        }
         .text-amber-wcag { color: #b45309 !important; }
         .navbar-custom {
             background: linear-gradient(135deg, #0f172a 0%, #1e1b4b 100%);
             border-bottom: 1px solid rgba(255,255,255,0.08);
         }
-        .navbar-brand { font-weight: 800; letter-spacing: -0.3px; }
-        .nav-link { font-weight: 500; border-radius: 8px; padding: 0.45rem 0.85rem !important; transition: all 0.18s ease; }
-        .nav-link:hover, .nav-link.active { background: rgba(255,255,255,0.12); color: #fff !important; }
+        .navbar-brand { font-weight: 800; letter-spacing: -0.3px; white-space: nowrap; }
+        .nav-link { font-weight: 500; font-size: 0.92rem; border-radius: 8px; padding: 0.42rem 0.72rem !important; white-space: nowrap; transition: background-color 0.16s ease, color 0.16s ease; }
+        .nav-link:hover, .nav-link.active { background: rgba(255,255,255,0.14); color: #fff !important; }
         .card {
-            border-radius: 14px;
+            border-radius: 12px;
             border: 1px solid var(--card-border);
-            box-shadow: 0 4px 14px rgba(15, 23, 42, 0.04);
+            box-shadow: 0 2px 10px rgba(15, 23, 42, 0.03);
         }
-        .status-badge { font-weight: 600; font-size: 0.78rem; padding: 0.35rem 0.7rem; border-radius: 999px; }
+        .table thead th { font-size: 0.82rem; text-transform: uppercase; letter-spacing: 0.03em; color: #475569; font-weight: 700; }
+        .status-badge { font-weight: 600; font-size: 0.78rem; padding: 0.32rem 0.68rem; border-radius: 999px; display: inline-block; }
         .badge-pending   { background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; }
         .badge-reserved  { background: #d1fae5; color: #065f46; border: 1px solid #6ee7b7; }
         .badge-rejected  { background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; }
@@ -64,6 +71,9 @@
             0% { background-color: rgba(79, 70, 229, 0.16); }
             100% { background-color: transparent; }
         }
+        @@media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+        }
     </style>
 </head>
 <body>
@@ -78,55 +88,55 @@
                     <span class="navbar-toggler-icon"></span>
                 </button>
                 <div class="collapse navbar-collapse" id="navbarNav">
-                    <ul class="navbar-nav me-auto gap-1 ms-lg-3">
+                    <ul class="navbar-nav me-auto gap-1 ms-lg-3 flex-lg-nowrap">
                         <li class="nav-item">
                             <a class="nav-link @(currentPath == "/" || currentPath.StartsWith("/Index", StringComparison.OrdinalIgnoreCase) ? "active" : "")" asp-page="/Index">
-                                <i class="bi bi-journals me-1"></i>Kho Sách
+                                <i class="bi bi-journals me-1" aria-hidden="true"></i>Kho sách
                             </a>
                         </li>
                         <li class="nav-item">
                             <a class="nav-link @(currentPath.StartsWith("/Reservations", StringComparison.OrdinalIgnoreCase) ? "active" : "")" asp-page="/Reservations">
-                                <i class="bi bi-card-checklist me-1"></i>Đặt Mượn Realtime
+                                <i class="bi bi-card-checklist me-1" aria-hidden="true"></i>Đặt mượn
                             </a>
                         </li>
                         <li class="nav-item">
                             <a class="nav-link @(currentPath.StartsWith("/UserReservations", StringComparison.OrdinalIgnoreCase) ? "active" : "")" asp-page="/UserReservations">
-                                <i class="bi bi-person-lines-fill me-1"></i>Lịch Sử Độc Giả
+                                <i class="bi bi-person-lines-fill me-1" aria-hidden="true"></i>Lịch sử
                             </a>
                         </li>
                         <li class="nav-item">
                             <a class="nav-link @(currentPath.StartsWith("/SystemMonitor", StringComparison.OrdinalIgnoreCase) ? "active" : "")" asp-page="/SystemMonitor">
-                                <i class="bi bi-activity me-1"></i>Giám Sát & Audit
+                                <i class="bi bi-activity me-1" aria-hidden="true"></i>Giám sát
                             </a>
                         </li>
                         <li class="nav-item">
                             <a class="nav-link @(currentPath.StartsWith("/GraphqlExplorer", StringComparison.OrdinalIgnoreCase) ? "active" : "")" asp-page="/GraphqlExplorer">
-                                <i class="bi bi-diagram-3 me-1"></i>GraphQL
+                                <i class="bi bi-diagram-3 me-1" aria-hidden="true"></i>GraphQL
                             </a>
                         </li>
                     </ul>
-                    <div class="d-flex align-items-center gap-2">
-                        <span id="signalrStatusBadge" class="badge bg-dark border border-secondary px-3 py-2 fw-normal">
+                    <div class="d-flex align-items-center gap-2 flex-shrink-0">
+                        <span id="signalrStatusBadge" class="badge bg-dark border border-secondary px-2 py-2 fw-normal text-nowrap" title="Trạng thái kết nối SignalR thời gian thực">
                             <span id="signalrDot" class="live-dot connecting"></span>
-                            <span id="signalrStatusText">SignalR: Đang kết nối...</span>
+                            <span id="signalrStatusText">SignalR</span>
                         </span>
                         @if (isLibrarian)
                         {
                             <form method="post" asp-page="/Auth" asp-page-handler="Logout" class="d-inline">
                                 <input type="hidden" name="returnUrl" value="@currentPath" />
-                                <button type="submit" class="btn btn-sm btn-warning text-dark fw-semibold" title="Đăng xuất Thủ thư">
-                                    <i class="bi bi-shield-check me-1"></i>Thủ thư (Thoát)
+                                <button type="submit" class="btn btn-sm btn-warning text-dark fw-semibold text-nowrap" title="Đăng xuất Thủ thư">
+                                    <i class="bi bi-shield-check me-1" aria-hidden="true"></i>Thủ thư
                                 </button>
                             </form>
                         }
                         else
                         {
-                            <button type="button" class="btn btn-sm btn-outline-warning" data-bs-toggle="modal" data-bs-target="#librarianLoginModal">
-                                <i class="bi bi-shield-lock me-1"></i>Đăng nhập Thủ thư
+                            <button type="button" class="btn btn-sm btn-outline-warning text-nowrap" data-bs-toggle="modal" data-bs-target="#librarianLoginModal">
+                                <i class="bi bi-shield-lock me-1" aria-hidden="true"></i>Thủ thư
                             </button>
                         }
-                        <a href="@publicApiUrl/swagger" target="_blank" class="btn btn-sm btn-outline-light">
-                            <i class="bi bi-code-slash me-1"></i>Swagger
+                        <a href="@publicApiUrl/swagger" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-light text-nowrap">
+                            <i class="bi bi-code-slash me-1" aria-hidden="true"></i>Swagger
                         </a>
                     </div>
                 </div>
