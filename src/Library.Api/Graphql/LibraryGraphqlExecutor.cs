@@ -16,7 +16,7 @@ public sealed record GraphqlResponse(
     List<GraphqlError>? Errors = null);
 
 /// <summary>
-/// Bộ thực thi GraphQL tối giản (phong cách Bài 4 - không phụ thuộc gói NuGet ngoài),
+/// Bộ thực thi GraphQL tối giản (không phụ thuộc gói NuGet ngoài),
 /// hỗ trợ chọn trường động và truy vấn lồng quan hệ cho Books, Users, Reservations và Summary.
 /// </summary>
 public sealed class LibraryGraphqlExecutor

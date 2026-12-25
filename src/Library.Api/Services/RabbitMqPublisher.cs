@@ -68,7 +68,7 @@ public sealed class RabbitMqPublisher : IRabbitMqPublisher, IAsyncDisposable
             routingKey: dlqQueue,
             cancellationToken: ct);
 
-        // 2. Main Work Queue (hỗ trợ mức ưu tiên Priority 1-3 theo Bài 6 - BT1)
+        // 2. Main Work Queue (hỗ trợ mức ưu tiên Priority 1-3)
         var queueArgs = RabbitMqTopology.CreateWorkQueueArguments(workQueue);
 
         await _channel.QueueDeclareAsync(

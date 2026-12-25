@@ -38,7 +38,7 @@ else
     });
 }
 
-// 0. JSON Enum Serialization (Vá BUG-02: serialize enum thành chuỗi rõ ràng)
+// 0. JSON Enum Serialization (serialize enum thành chuỗi rõ ràng)
 builder.Services.ConfigureHttpJsonOptions(options =>
 {
     options.SerializerOptions.Converters.Add(new JsonStringEnumConverter());
@@ -165,7 +165,7 @@ if (!builder.Configuration.GetValue<bool>("Testing:DisableBackgroundServices"))
     builder.Services.AddHostedService<RealtimeNotificationSubscriber>();
 }
 
-// 6. Health Checks: PostgreSQL, RabbitMQ (Singleton IConnection - Vá BUG-01), OutboxBacklog
+// 6. Health Checks: PostgreSQL, RabbitMQ (Singleton IConnection), OutboxBacklog
 builder.Services.AddHealthChecks()
     .AddNpgSql(connectionString, name: "PostgreSQL", tags: new[] { "db", "ready" })
     .AddRabbitMQ(

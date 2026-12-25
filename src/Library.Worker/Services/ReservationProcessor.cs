@@ -39,7 +39,7 @@ public sealed class ReservationProcessor : IReservationProcessor
 
         await using var tx = await _db.Database.BeginTransactionAsync(ct);
 
-        // 1. Idempotency check qua bảng ProcessedMessages (Vá BUG-05 & MR-02)
+        // 1. Idempotency check qua bảng ProcessedMessages
         var alreadyProcessed = await _db.ProcessedMessages
             .AsNoTracking()
             .AnyAsync(p => p.MessageId == evt.MessageId && p.ConsumerName == ConsumerName, ct);

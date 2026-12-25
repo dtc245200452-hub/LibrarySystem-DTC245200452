@@ -85,7 +85,7 @@ public class IndexModel : PageModel
         }
     }
 
-    // Proxy gọi GET /books/{id} cho Modal Chi tiết sách (CN-01 & API-02)
+    // Proxy gọi GET /books/{id} cho Modal Chi tiết sách
     public async Task<IActionResult> OnGetBookDetailAsync(Guid id)
     {
         try

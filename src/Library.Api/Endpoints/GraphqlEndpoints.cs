@@ -51,7 +51,7 @@ public static class GraphqlEndpoints
         })
         .WithTags("GraphQL")
         .WithName("ExecuteGraphqlQuery")
-        .WithSummary("Truy vấn GraphQL linh hoạt chọn trường & lồng quan hệ (Bài 4: books, book, users, reservations, summary)")
+        .WithSummary("Truy vấn GraphQL linh hoạt chọn trường & lồng quan hệ (books, book, users, reservations, summary)")
         .Produces<GraphqlResponse>(StatusCodes.Status200OK)
         .Produces<GraphqlResponse>(StatusCodes.Status400BadRequest);
 

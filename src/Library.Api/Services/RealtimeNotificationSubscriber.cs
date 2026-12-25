@@ -88,7 +88,7 @@ public sealed class RealtimeNotificationSubscriber : BackgroundService
                                 OccurredAtUtc: domainEvent.OccurredAtUtc,
                                 Priority: domainEvent.Priority);
 
-                            // Bài 3 SignalR Groups: đẩy ReservationStatusChanged riêng tới đúng độc giả & nhóm Thủ thư
+                            // SignalR Groups: đẩy ReservationStatusChanged riêng tới đúng độc giả & nhóm Thủ thư
                             var userGroup = RabbitMqTopology.GetSignalRUserGroup(domainEvent.UserId);
                             await _hubContext.Clients
                                 .Groups(userGroup, RabbitMqTopology.SignalRLibrariansGroup)

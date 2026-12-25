@@ -37,7 +37,6 @@
     </div>
 }
 
-<!-- Filter Tabs -->
 <div class="d-flex flex-wrap gap-2 mb-3">
     @{
         var statuses = new[] { "", "Pending", "Reserved", "Borrowed", "Returned", "Rejected", "Cancelled", "Expired" };
@@ -198,7 +197,6 @@
 
 @section Scripts {
     <script>
-        // Bài 3 SignalR Group: trang Quản Lý Đặt Mượn tham gia nhóm 'librarians'
         window.SIGNALR_PAGE_GROUPS = [{ type: 'librarians' }];
 
         const statusClassMap = {

@@ -13,7 +13,7 @@ public static class RabbitMqTopology
     public const string LastErrorHeader = "x-last-error";
     public const byte MaxPriority = 3;
 
-    // SignalR Group names (Bài 3)
+    // SignalR Group names
     public const string SignalRCatalogGroup = "catalog";
     public const string SignalRLibrariansGroup = "librarians";
 

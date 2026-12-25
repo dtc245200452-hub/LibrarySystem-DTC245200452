@@ -124,7 +124,7 @@ public class ApiIntegrationAndAuthTests : IClassFixture<LibraryApiTestFactory>
         Assert.Equal(HttpStatusCode.Accepted, res.StatusCode);
 
         var rawJson = await res.Content.ReadAsStringAsync();
-        Assert.Contains("\"Pending\"", rawJson); // Verify BUG-02 fix: string enum, NOT integer 0
+        Assert.Contains("\"Pending\"", rawJson); // Verify string enum serialization, NOT integer 0
 
         var created = JsonSerializer.Deserialize<ReservationStatusResponse>(rawJson, JsonOptions);
         Assert.NotNull(created);

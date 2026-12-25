@@ -82,7 +82,7 @@ public static class ReservationEndpoints
         .WithSummary("Tra cứu danh sách tổng hợp yêu cầu đặt mượn")
         .Produces<List<ReservationDto>>(StatusCodes.Status200OK);
 
-        // POST /reservations - Gửi yêu cầu đặt mượn sách (Transactional Outbox - Vá BUG-03)
+        // POST /reservations - Gửi yêu cầu đặt mượn sách (Transactional Outbox)
         group.MapPost("/", async (
             CreateReservationRequest request,
             LibraryDbContext db,
@@ -444,7 +444,7 @@ public static class ReservationEndpoints
         .Produces(StatusCodes.Status401Unauthorized)
         .Produces(StatusCodes.Status404NotFound);
 
-        // PUT /reservations/{id}/return - Độc giả trả sách (Atomic SQL chống Lost Update - Vá BUG-06)
+        // PUT /reservations/{id}/return - Độc giả trả sách (Atomic SQL chống Lost Update)
         group.MapPut("/{id:guid}/return", async (
             Guid id,
             LibraryDbContext db,
