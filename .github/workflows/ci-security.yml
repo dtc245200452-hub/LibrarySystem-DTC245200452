@@ -98,6 +98,8 @@ jobs:
     name: Docker Compose Build & Trivy Image Scan
     runs-on: ubuntu-latest
     needs: [build-and-unit-test, secrets-and-infra-lint]
+    env:
+      COMPOSE_PROJECT_NAME: library-system
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -108,7 +110,7 @@ jobs:
       - name: Scan library-api Image (HIGH/CRITICAL)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          image-ref: 'ptudpt-de20-library-reservation-system-main-library-api:latest'
+          image-ref: 'library-system-library-api:latest'
           severity: 'HIGH,CRITICAL'
           ignore-unfixed: true
           exit-code: '1'
@@ -116,7 +118,7 @@ jobs:
       - name: Scan reservation-worker Image (HIGH/CRITICAL)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          image-ref: 'ptudpt-de20-library-reservation-system-main-reservation-worker:latest'
+          image-ref: 'library-system-reservation-worker:latest'
           severity: 'HIGH,CRITICAL'
           ignore-unfixed: true
           exit-code: '1'
@@ -124,7 +126,7 @@ jobs:
       - name: Scan web-client Image (HIGH/CRITICAL)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          image-ref: 'ptudpt-de20-library-reservation-system-main-web-client:latest'
+          image-ref: 'library-system-web-client:latest'
           severity: 'HIGH,CRITICAL'
           ignore-unfixed: true
           exit-code: '1'

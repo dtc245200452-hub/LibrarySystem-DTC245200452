@@ -34,8 +34,12 @@ if (!app.Environment.IsDevelopment())
 app.Use(async (context, next) =>
 {
     var publicApiUrl = app.Configuration["PublicApiBaseUrl"] ?? "http://localhost:5000";
-    var wsApiUrl = publicApiUrl.Replace("https://", "wss://", StringComparison.OrdinalIgnoreCase)
-                               .Replace("http://", "ws://", StringComparison.OrdinalIgnoreCase);
+    var wsApiUrl = Uri.TryCreate(publicApiUrl, UriKind.Absolute, out var apiUri)
+        ? new UriBuilder(apiUri)
+        {
+            Scheme = string.Equals(apiUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ? "wss" : "ws"
+        }.Uri.GetLeftPart(UriPartial.Authority)
+        : publicApiUrl;
 
     context.Response.Headers["X-Content-Type-Options"] = "nosniff";
     context.Response.Headers["X-Frame-Options"] = "SAMEORIGIN";
