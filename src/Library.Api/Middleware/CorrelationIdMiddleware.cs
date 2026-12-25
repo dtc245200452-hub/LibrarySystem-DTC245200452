@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Library.Contracts.Serialization;
 
 namespace Library.Api.Middleware;
 
@@ -29,7 +30,7 @@ public partial class CorrelationIdMiddleware
 
         using (_logger.BeginScope(new Dictionary<string, object>
         {
-            ["CorrelationId"] = correlationId
+            ["CorrelationId"] = LogSanitizer.Clean(correlationId, 64)
         }))
         {
             await _next(context);

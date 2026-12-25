@@ -1,6 +1,7 @@
 using Library.Api.Auth;
 using Library.Contracts.DTOs;
 using Library.Contracts.Enums;
+using Library.Contracts.Serialization;
 using Library.Data;
 using Microsoft.EntityFrameworkCore;
 
@@ -20,12 +21,12 @@ public static class SystemEndpoints
 
             if (!jwtService.ValidateLibrarianCredentials(request.Username, request.Password))
             {
-                logger.LogWarning("Failed librarian login attempt for username '{Username}'", request.Username);
+                logger.LogWarning("Failed librarian login attempt for username '{Username}'", LogSanitizer.Clean(request.Username));
                 return Results.Unauthorized();
             }
 
             var (token, expiresAtUtc) = jwtService.GenerateLibrarianToken(request.Username);
-            logger.LogInformation("Librarian '{Username}' authenticated via JWT.", request.Username);
+            logger.LogInformation("Librarian '{Username}' authenticated via JWT.", LogSanitizer.Clean(request.Username));
 
             return Results.Ok(new LoginResponse(
                 AccessToken: token,

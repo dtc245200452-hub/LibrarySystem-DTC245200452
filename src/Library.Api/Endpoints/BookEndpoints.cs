@@ -1,5 +1,6 @@
 using Library.Api.Auth;
 using Library.Contracts.DTOs;
+using Library.Contracts.Serialization;
 using Library.Data;
 using Library.Data.Entities;
 using Microsoft.EntityFrameworkCore;
@@ -13,7 +14,10 @@ public static class BookEndpoints
         // GET /books - Tra cứu danh sách sách (hỗ trợ lọc search và category)
         group.MapGet("/", async (LibraryDbContext db, string? search, string? category, ILogger<Program> logger) =>
         {
-            logger.LogInformation("Handling GET /books with search='{Search}', category='{Category}'", search, category);
+            logger.LogInformation(
+                "Handling GET /books with search='{Search}', category='{Category}'",
+                LogSanitizer.Clean(search),
+                LogSanitizer.Clean(category));
 
             var query = db.Books.AsNoTracking().AsQueryable();
 
@@ -142,7 +146,11 @@ public static class BookEndpoints
             db.Books.Add(book);
             await db.SaveChangesAsync();
 
-            logger.LogInformation("Librarian added new book {BookId}: {Title} ({TotalCopies} copies)", book.Id, book.Title, book.TotalCopies);
+            logger.LogInformation(
+                "Librarian added new book {BookId}: {Title} ({TotalCopies} copies)",
+                book.Id,
+                LogSanitizer.Clean(book.Title),
+                book.TotalCopies);
 
             var dto = new BookDetailDto(
                 book.Id,
