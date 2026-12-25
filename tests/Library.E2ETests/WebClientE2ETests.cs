@@ -1,3 +1,4 @@
+using Deque.AxeCore.Playwright;
 using Microsoft.Playwright;
 using Xunit;
 
@@ -99,5 +100,22 @@ public class WebClientE2ETests
         await Task.Delay(300);
 
         Assert.False(dialogTriggered);
+    }
+
+    [Fact]
+    public async Task CatalogPage_ShouldHaveZeroCriticalAccessibilityViolations()
+    {
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.LaunchAsync(new() { Headless = true });
+        var page = await browser.NewPageAsync();
+
+        await page.GotoAsync(BaseUrl);
+        var axeResult = await page.RunAxe();
+
+        var criticalViolations = axeResult.Violations
+            .Where(v => string.Equals(v.Impact, "critical", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        Assert.Empty(criticalViolations);
     }
 }
