@@ -7,7 +7,12 @@ using RabbitMQ.Client;
 
 namespace Library.Worker.Services;
 
-public sealed class WorkerEventPublisher : IAsyncDisposable
+public interface IWorkerEventPublisher
+{
+    Task PublishDomainEventAsync(ReservationDomainEvent evt, CancellationToken ct = default);
+}
+
+public sealed class WorkerEventPublisher : IWorkerEventPublisher, IAsyncDisposable
 {
     private static readonly JsonSerializerOptions JsonOptions = LibraryJsonOptions.Default;
 

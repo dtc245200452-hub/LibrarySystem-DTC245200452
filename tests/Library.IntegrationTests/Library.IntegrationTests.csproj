@@ -20,6 +20,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Library.Contracts\Library.Contracts.csproj" />
     <ProjectReference Include="..\..\src\Library.Data\Library.Data.csproj" />
+    <ProjectReference Include="..\..\src\Library.Worker\Library.Worker.csproj" />
   </ItemGroup>
 
 </Project>

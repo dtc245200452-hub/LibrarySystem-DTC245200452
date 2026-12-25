@@ -26,8 +26,26 @@ jobs:
       - name: Restore & Build (Release)
         run: dotnet build LibrarySystem.sln -c Release
 
-      - name: Run Unit & API Integration Tests
-        run: dotnet test tests/Library.Tests/Library.Tests.csproj -c Release --no-build
+      - name: Run Unit & API Integration Tests with Coverage Gate (>= 85%)
+        run: |
+          dotnet test tests/Library.Tests/Library.Tests.csproj -c Release --no-build \
+            --collect:"XPlat Code Coverage" \
+            --results-directory ./coverage \
+            -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.ExcludeByFile="**/Migrations/*.cs,**/RabbitMq*.cs,**/RealtimeNotificationSubscriber.cs,**/ReservationConsumer.cs,**/AuditEventSubscriber.cs,**/WorkerEventPublisher.cs,**/Library.Worker/Program.cs"
+          python3 - <<'EOF'
+          import glob, sys, xml.etree.ElementTree as ET
+          files = glob.glob('coverage/**/coverage.cobertura.xml', recursive=True)
+          if not files:
+              print('ERROR: coverage.cobertura.xml not found')
+              sys.exit(1)
+          root = ET.parse(files[0]).getroot()
+          line_pct = float(root.attrib['line-rate']) * 100
+          branch_pct = float(root.attrib['branch-rate']) * 100
+          print(f'Core Business Logic Coverage: line={line_pct:.2f}%, branch={branch_pct:.2f}%')
+          if line_pct < 85.0:
+              print(f'FAIL: line coverage {line_pct:.2f}% is below required 85.00% gate!')
+              sys.exit(1)
+          EOF
 
       - name: Check Vulnerable NuGet Packages (SCA)
         run: dotnet list LibrarySystem.sln package --vulnerable --include-transitive
@@ -130,3 +148,53 @@ jobs:
           severity: 'HIGH,CRITICAL'
           ignore-unfixed: true
           exit-code: '1'
+
+  e2e-and-k6-load-test:
+    name: Playwright E2E & Grafana k6 Load Test
+    runs-on: ubuntu-latest
+    needs: [build-and-unit-test, docker-build-and-image-scan]
+    env:
+      COMPOSE_PROJECT_NAME: library-system-e2e
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Start Full Distributed Stack via Docker Compose
+        run: |
+          cp .env.example .env
+          docker compose up -d --build
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:5000/healthz >/dev/null && curl -fsS http://127.0.0.1:5001/healthz >/dev/null; then
+              echo "Stack is healthy!"
+              exit 0
+            fi
+            sleep 2
+          done
+          docker compose logs --tail=50
+          exit 1
+
+      - name: Build & Install Playwright Chromium
+        run: |
+          dotnet build tests/Library.E2ETests/Library.E2ETests.csproj -c Release
+          pwsh tests/Library.E2ETests/bin/Release/net10.0/playwright.ps1 install chromium --with-deps
+
+      - name: Run Playwright E2E Suite
+        env:
+          E2E_BASE_URL: http://127.0.0.1:5001
+        run: dotnet test tests/Library.E2ETests/Library.E2ETests.csproj -c Release --no-build
+
+      - name: Run Grafana k6 Load & Race-Condition Burst Test
+        run: |
+          docker run --rm --add-host=host.docker.internal:host-gateway \
+            -v "${{ github.workspace }}/scripts:/scripts:ro" \
+            -e API_BASE_URL="http://host.docker.internal:5000" \
+            grafana/k6:latest run /scripts/k6-load-test.js
+
+      - name: Tear Down Stack
+        if: always()
+        run: docker compose down -v

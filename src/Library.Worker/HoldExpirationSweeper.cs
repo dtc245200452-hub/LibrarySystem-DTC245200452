@@ -9,13 +9,13 @@ namespace Library.Worker;
 public sealed class HoldExpirationSweeper : BackgroundService
 {
     private readonly IServiceScopeFactory _scopeFactory;
-    private readonly WorkerEventPublisher _eventPublisher;
+    private readonly IWorkerEventPublisher _eventPublisher;
     private readonly IConfiguration _config;
     private readonly ILogger<HoldExpirationSweeper> _logger;
 
     public HoldExpirationSweeper(
         IServiceScopeFactory scopeFactory,
-        WorkerEventPublisher eventPublisher,
+        IWorkerEventPublisher eventPublisher,
         IConfiguration config,
         ILogger<HoldExpirationSweeper> logger)
     {
@@ -56,7 +56,7 @@ public sealed class HoldExpirationSweeper : BackgroundService
         }
     }
 
-    private async Task SweepExpiredReservationsAsync(CancellationToken ct)
+    public async Task SweepExpiredReservationsAsync(CancellationToken ct)
     {
         using var scope = _scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<LibraryDbContext>();

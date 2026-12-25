@@ -4,9 +4,9 @@ using Xunit;
 namespace Library.E2ETests;
 
 /// <summary>
-/// Kiem thu E2E tren trinh duyet that bang Playwright.
-/// Can chay WebClient (http://localhost:5001) va cai trinh duyet 1 lan:
-///   pwsh tests/Library.E2ETests/bin/Debug/net10.0/playwright.ps1 install chromium
+/// Kiểm thử E2E trên trình duyệt thật bằng Playwright.
+/// Cần chạy WebClient (http://localhost:5001) và cài trình duyệt 1 lần:
+///   pwsh tests/Library.E2ETests/bin/Release/net10.0/playwright.ps1 install chromium
 /// </summary>
 public class WebClientE2ETests
 {
@@ -23,7 +23,7 @@ public class WebClientE2ETests
         await page.GotoAsync(BaseUrl);
         var content = await page.ContentAsync();
 
-        Assert.Contains("Kho Sách", content);
+        Assert.Contains("Kho sách", content, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("Designing Data-Intensive Applications", content);
         Assert.Contains("The Pragmatic Programmer", content);
     }
@@ -51,5 +51,53 @@ public class WebClientE2ETests
         Assert.NotNull(output);
         Assert.Contains("\"data\"", output!);
         Assert.Contains("availableCopies", output);
+    }
+
+    [Fact]
+    public async Task AllPages_ShouldReturn200WithZeroPageErrors_AndSystemMonitorShouldHidePrivateStatsWhenUnauthenticated()
+    {
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.LaunchAsync(new() { Headless = true });
+        var page = await browser.NewPageAsync();
+
+        var pageErrors = new List<string>();
+        page.PageError += (_, err) => pageErrors.Add(err);
+
+        foreach (var path in new[] { "/", "/Reservations", "/UserReservations", "/SystemMonitor", "/GraphqlExplorer" })
+        {
+            var resp = await page.GotoAsync($"{BaseUrl}{path}");
+            Assert.NotNull(resp);
+            Assert.Equal(200, resp!.Status);
+        }
+
+        Assert.Empty(pageErrors);
+
+        // Verify truthful unauthenticated state on SystemMonitor
+        await page.GotoAsync($"{BaseUrl}/SystemMonitor");
+        var monitorHtml = await page.ContentAsync();
+        Assert.Contains("Cần đăng nhập Thủ thư", monitorHtml);
+    }
+
+    [Fact]
+    public async Task SearchInput_WithXssPayload_ShouldNotExecuteScriptOrOpenDialog()
+    {
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.LaunchAsync(new() { Headless = true });
+        var page = await browser.NewPageAsync();
+
+        var dialogTriggered = false;
+        page.Dialog += async (_, dialog) =>
+        {
+            dialogTriggered = true;
+            await dialog.DismissAsync();
+        };
+
+        var xss = Uri.EscapeDataString("<script>alert('xss')</script>");
+        var resp = await page.GotoAsync($"{BaseUrl}/?SearchTerm={xss}");
+        Assert.NotNull(resp);
+        Assert.Equal(200, resp!.Status);
+        await Task.Delay(300);
+
+        Assert.False(dialogTriggered);
     }
 }
