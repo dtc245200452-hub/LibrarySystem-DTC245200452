@@ -193,12 +193,22 @@ builder.Services.AddCors(options =>
 
 var app = builder.Build();
 
-// HTTP Security Headers (chống MIME sniffing, Clickjacking, Referrer leakage)
+// HTTP Security Headers & Null-Byte Guard (chống MIME sniffing, Clickjacking, Referrer leakage, PostgreSQL \0 500)
 app.Use(async (context, next) =>
 {
     context.Response.Headers["X-Content-Type-Options"] = "nosniff";
     context.Response.Headers["X-Frame-Options"] = "DENY";
     context.Response.Headers["Referrer-Policy"] = "no-referrer";
+    context.Response.Headers["Cross-Origin-Resource-Policy"] = "cross-origin";
+    context.Response.Headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()";
+
+    if (context.Request.Query.Any(q => q.Value.Any(v => v is not null && v.Contains('\0'))))
+    {
+        context.Response.StatusCode = StatusCodes.Status400BadRequest;
+        await context.Response.WriteAsJsonAsync(new { message = "Tham số truy vấn chứa ký tự null không hợp lệ." });
+        return;
+    }
+
     await next();
 });
 

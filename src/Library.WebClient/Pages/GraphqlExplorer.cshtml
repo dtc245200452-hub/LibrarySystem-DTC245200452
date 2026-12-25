@@ -38,10 +38,13 @@
     availableCopies
     totalCopies
   }
-  summary {
-    totalBooks
-    availableCopies
-    reservedReservations
+  reservations(limit: 5) {
+    id
+    status
+    priority
+    book {
+      title
+    }
   }
 }</textarea>
                 <div class="d-flex justify-content-between align-items-center mt-3">

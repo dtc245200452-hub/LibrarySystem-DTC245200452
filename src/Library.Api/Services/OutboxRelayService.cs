@@ -11,7 +11,6 @@ public sealed class OutboxRelayService : BackgroundService
 {
     private static readonly JsonSerializerOptions JsonOptions = LibraryJsonOptions.Default;
 
-    private const int MaxOutboxRetries = 10;
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly IRabbitMqPublisher _publisher;
     private readonly OutboxSignal _signal;
@@ -32,16 +31,29 @@ public sealed class OutboxRelayService : BackgroundService
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         _logger.LogInformation("OutboxRelayService started.");
+        var consecutiveFailures = 0;
 
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
-                var processedAny = await ProcessPendingBatchAsync(stoppingToken);
-                if (!processedAny)
+                var result = await ProcessPendingBatchInternalAsync(stoppingToken);
+                if (result == BatchOutcome.Processed)
                 {
-                    await _signal.WaitAsync(TimeSpan.FromSeconds(1), stoppingToken);
+                    consecutiveFailures = 0;
+                    continue;
                 }
+
+                if (result == BatchOutcome.BrokerUnavailable)
+                {
+                    consecutiveFailures++;
+                    var backoffSeconds = Math.Min(15, (int)Math.Pow(2, Math.Min(consecutiveFailures, 4)));
+                    await _signal.WaitAsync(TimeSpan.FromSeconds(backoffSeconds), stoppingToken);
+                    continue;
+                }
+
+                consecutiveFailures = 0;
+                await _signal.WaitAsync(TimeSpan.FromSeconds(1), stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -49,6 +61,7 @@ public sealed class OutboxRelayService : BackgroundService
             }
             catch (Exception ex)
             {
+                consecutiveFailures++;
                 _logger.LogWarning(ex, "OutboxRelayService encountered an error. Retrying in 2s...");
                 try { await Task.Delay(TimeSpan.FromSeconds(2), stoppingToken); }
                 catch (OperationCanceledException) { break; }
@@ -58,13 +71,18 @@ public sealed class OutboxRelayService : BackgroundService
         _logger.LogInformation("OutboxRelayService stopped.");
     }
 
-    private async Task<bool> ProcessPendingBatchAsync(CancellationToken ct)
+    public Task<bool> ProcessPendingBatchAsync(CancellationToken ct = default)
+        => ProcessPendingBatchInternalAsync(ct).ContinueWith(t => t.Result == BatchOutcome.Processed, ct, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+
+    private enum BatchOutcome { Empty, Processed, BrokerUnavailable }
+
+    private async Task<BatchOutcome> ProcessPendingBatchInternalAsync(CancellationToken ct)
     {
         using var scope = _scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<LibraryDbContext>();
 
         var batch = await db.OutboxMessages
-            .Where(m => m.ProcessedAtUtc == null && m.RetryCount < MaxOutboxRetries)
+            .Where(m => m.ProcessedAtUtc == null)
             .OrderByDescending(m => m.Priority)
             .ThenBy(m => m.CreatedAtUtc)
             .Take(20)
@@ -72,7 +90,7 @@ public sealed class OutboxRelayService : BackgroundService
 
         if (batch.Count == 0)
         {
-            return false;
+            return BatchOutcome.Empty;
         }
 
         var anySucceeded = false;
@@ -104,6 +122,14 @@ public sealed class OutboxRelayService : BackgroundService
                 msg.LastError = null;
                 anySucceeded = true;
             }
+            catch (JsonException jex)
+            {
+                // Poison payload: đánh dấu hoàn tất kèm lỗi để không chặn Head-of-Line các đơn phía sau
+                msg.RetryCount++;
+                msg.ProcessedAtUtc = DateTime.UtcNow;
+                msg.LastError = $"PoisonPayload: {(jex.Message.Length > 900 ? jex.Message[..900] : jex.Message)}";
+                _logger.LogError(jex, "Outbox poison payload {OutboxId} skipped permanently.", msg.Id);
+            }
             catch (Exception ex)
             {
                 msg.RetryCount++;
@@ -112,13 +138,13 @@ public sealed class OutboxRelayService : BackgroundService
                     "Outbox message {OutboxId} deferred (RetryCount={RetryCount}) [CorrelationId: {CorrelationId}]: {Error}",
                     msg.Id, msg.RetryCount, msg.CorrelationId, ex.Message);
 
-                // Stop batch immediately when broker is unreachable to preserve ordering
+                // Dừng batch ngay khi Broker chưa kết nối được để giữ thứ tự & đợi backoff (không bao giờ bỏ rơi đơn hàng)
                 await db.SaveChangesAsync(ct);
-                return false;
+                return BatchOutcome.BrokerUnavailable;
             }
         }
 
         await db.SaveChangesAsync(ct);
-        return anySucceeded;
+        return anySucceeded ? BatchOutcome.Processed : BatchOutcome.Empty;
     }
 }

@@ -37,11 +37,11 @@ public class WebClientE2ETests
 
         await page.GotoAsync($"{BaseUrl}/GraphqlExplorer");
         await page.ClickAsync("#btnRunGql");
-        await page.WaitForFunctionAsync("() => document.getElementById('gqlOutput').textContent.includes('totalBooks')");
+        await page.WaitForFunctionAsync("() => document.getElementById('gqlOutput').textContent.includes('availableCopies')");
 
         var output = await page.TextContentAsync("#gqlOutput");
         Assert.NotNull(output);
         Assert.Contains("\"data\"", output!);
-        Assert.Contains("totalBooks", output);
+        Assert.Contains("availableCopies", output);
     }
 }

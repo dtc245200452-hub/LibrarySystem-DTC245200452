@@ -335,4 +335,49 @@ public class ApiIntegrationAndAuthTests : IClassFixture<LibraryApiTestFactory>
         Assert.DoesNotContain("<script>", echoedCorr);
         Assert.Matches("^[A-Za-z0-9\\-_]{1,64}$", echoedCorr);
     }
+
+    [Fact]
+    public async Task NullByteInQueryString_ShouldReturn400InsteadOf500()
+    {
+        var booksNull = await _client.GetAsync("/books?search=%00");
+        Assert.Equal(HttpStatusCode.BadRequest, booksNull.StatusCode);
+
+        var usersNull = await _client.GetAsync("/users?role=%00");
+        Assert.Equal(HttpStatusCode.BadRequest, usersNull.StatusCode);
+    }
+
+    [Fact]
+    public async Task OutboxRelayService_ShouldRecoverAfterMoreThanTenBrokerFailures()
+    {
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<LibraryDbContext>();
+        var scopeFactory = _factory.Services.GetRequiredService<IServiceScopeFactory>();
+
+        var msgId = Guid.NewGuid();
+        db.OutboxMessages.Add(new Library.Data.Entities.OutboxMessage
+        {
+            Id = msgId,
+            EventType = "ReservationCreatedEvent",
+            Destination = "book-reservations",
+            RoutingKey = "book-reservations",
+            Payload = "{}",
+            Priority = 1,
+            RetryCount = 12, // Vượt ngưỡng 10 cũ nhưng vẫn phải được đẩy bù khi broker sống lại
+            CorrelationId = "xunit-outbox-retry-12",
+            CreatedAtUtc = DateTime.UtcNow
+        });
+        await db.SaveChangesAsync();
+
+        var relay = new OutboxRelayService(
+            scopeFactory,
+            new FakeRabbitMqPublisher(),
+            new OutboxSignal(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<OutboxRelayService>.Instance);
+
+        var processed = await relay.ProcessPendingBatchAsync();
+        Assert.True(processed);
+
+        var reloaded = await db.OutboxMessages.AsNoTracking().FirstAsync(o => o.Id == msgId);
+        Assert.NotNull(reloaded.ProcessedAtUtc);
+    }
 }
