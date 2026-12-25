@@ -11,7 +11,7 @@
     </div>
     <div class="col-md-6 mt-3 mt-md-0">
         <form method="get" class="d-flex flex-wrap justify-content-md-end gap-2">
-            <select class="form-select w-auto" name="SelectedUserId" onchange="this.form.submit()">
+            <select class="form-select w-auto" name="SelectedUserId" aria-label="Chọn độc giả xem lịch sử đặt mượn" onchange="this.form.submit()">
                 @foreach (var user in Model.Readers)
                 {
                     <option value="@user.Id" selected="@(Model.SelectedUserId == user.Id)">

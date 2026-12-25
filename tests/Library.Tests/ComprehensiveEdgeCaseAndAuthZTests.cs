@@ -129,7 +129,7 @@ public class ComprehensiveEdgeCaseAndAuthZTests : IClassFixture<LibraryApiTestFa
         Assert.Equal(HttpStatusCode.BadRequest, badCopies.StatusCode);
 
         // Happy path -> 201 (with fallback category & year)
-        var uniqueIsbn = $"978-604-{Random.Shared.Next(100000, 999999)}";
+        var uniqueIsbn = $"978-604-{System.Security.Cryptography.RandomNumberGenerator.GetInt32(100000, 999999)}";
         var created = await authed.PostAsJsonAsync("/books", new CreateBookRequest("Distributed Test Book", "ICTU Author", uniqueIsbn, "", "Desc", 1800, 3));
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         var dto = await created.Content.ReadFromJsonAsync<BookDetailDto>(JsonOptions);
