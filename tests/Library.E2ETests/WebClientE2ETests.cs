@@ -73,10 +73,10 @@ public class WebClientE2ETests
 
         Assert.Empty(pageErrors);
 
-        // Verify truthful unauthenticated state on SystemMonitor
+        // Verify truthful unauthenticated state on SystemMonitor (check rendered text, not raw HTML tags)
         await page.GotoAsync($"{BaseUrl}/SystemMonitor");
-        var monitorHtml = await page.ContentAsync();
-        Assert.Contains("Cần đăng nhập Thủ thư", monitorHtml);
+        var monitorText = await page.InnerTextAsync("body");
+        Assert.Contains("Cần đăng nhập Thủ thư", monitorText);
     }
 
     [Fact]
