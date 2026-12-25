@@ -36,10 +36,18 @@ public class WebClientE2ETests
         var page = await browser.NewPageAsync();
 
         await page.GotoAsync($"{BaseUrl}/GraphqlExplorer");
-        await page.ClickAsync("#btnRunGql");
-        await page.WaitForFunctionAsync("() => document.getElementById('gqlOutput').textContent.includes('availableCopies')");
+        await page.RunAndWaitForResponseAsync(
+            () => page.ClickAsync("#btnRunGql"),
+            r => r.Url.Contains("handler=Execute") && r.Status == 200);
 
-        var output = await page.TextContentAsync("#gqlOutput");
+        string? output = null;
+        for (int i = 0; i < 20; i++)
+        {
+            output = await page.TextContentAsync("#gqlOutput");
+            if (output?.Contains("availableCopies") == true) break;
+            await Task.Delay(150);
+        }
+
         Assert.NotNull(output);
         Assert.Contains("\"data\"", output!);
         Assert.Contains("availableCopies", output);
