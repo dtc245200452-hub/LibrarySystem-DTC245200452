@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Library.Api.Graphql;
 
-public sealed record GraphqlRequest(string? Query, Dictionary<string, object?>? Variables = null);
+public sealed record GraphqlRequest(string? Query);
 
 public sealed record GraphqlError(string Message);
 

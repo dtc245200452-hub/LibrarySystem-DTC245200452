@@ -380,4 +380,79 @@ public class ApiIntegrationAndAuthTests : IClassFixture<LibraryApiTestFactory>
         var reloaded = await db.OutboxMessages.AsNoTracking().FirstAsync(o => o.Id == msgId);
         Assert.NotNull(reloaded.ProcessedAtUtc);
     }
+
+    private sealed class FailingDomainEventPublisher : IRabbitMqPublisher
+    {
+        public Task PublishRawToQueueAsync(string queueName, string payloadJson, string? correlationId, string? messageId = null, byte priority = 1, CancellationToken ct = default)
+            => Task.CompletedTask;
+
+        public Task PublishDomainEventAsync(Library.Contracts.Events.ReservationDomainEvent domainEvent, CancellationToken ct = default)
+            => throw new InvalidOperationException("Simulated RabbitMQ broker outage");
+    }
+
+    [Fact]
+    public async Task OutboxRelayService_ShouldNotMarkProcessedWhenDomainEventPublishFails()
+    {
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<LibraryDbContext>();
+        var scopeFactory = _factory.Services.GetRequiredService<IServiceScopeFactory>();
+
+        var msgId = Guid.NewGuid();
+        var domainEvt = new Library.Contracts.Events.ReservationDomainEvent(
+            EventId: msgId,
+            EventType: "ReservationCancelled",
+            RoutingKey: "reservation.cancelled",
+            ReservationId: Guid.NewGuid(),
+            BookId: Guid.NewGuid(),
+            BookTitle: "Test Book",
+            UserId: Guid.NewGuid(),
+            UserName: "Test User",
+            Status: Library.Contracts.Enums.ReservationStatus.Cancelled,
+            RejectReason: null,
+            AvailableCopies: 2,
+            Actor: "Reader",
+            Summary: "Cancelled during broker outage",
+            CorrelationId: "xunit-outbox-domain-fail",
+            OccurredAtUtc: DateTime.UtcNow,
+            Priority: 1);
+
+        db.OutboxMessages.Add(new Library.Data.Entities.OutboxMessage
+        {
+            Id = msgId,
+            EventType = domainEvt.EventType,
+            Destination = Library.Contracts.Messaging.RabbitMqTopology.DomainEventsExchange,
+            RoutingKey = domainEvt.RoutingKey,
+            Payload = JsonSerializer.Serialize(domainEvt, Library.Contracts.Serialization.LibraryJsonOptions.Default),
+            Priority = Library.Contracts.Messaging.RabbitMqTopology.MaxPriority,
+            CorrelationId = domainEvt.CorrelationId,
+            CreatedAtUtc = DateTime.UtcNow.AddYears(-1)
+        });
+        await db.SaveChangesAsync();
+
+        try
+        {
+            var relay = new OutboxRelayService(
+                scopeFactory,
+                new FailingDomainEventPublisher(),
+                new OutboxSignal(),
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<OutboxRelayService>.Instance);
+
+            var processed = await relay.ProcessPendingBatchAsync();
+            Assert.False(processed);
+
+            var reloaded = await db.OutboxMessages.AsNoTracking().FirstAsync(o => o.Id == msgId);
+            Assert.Null(reloaded.ProcessedAtUtc);
+            Assert.Equal(1, reloaded.RetryCount);
+            Assert.Contains("Simulated RabbitMQ broker outage", reloaded.LastError);
+        }
+        finally
+        {
+            var leftover = await db.OutboxMessages.FirstOrDefaultAsync(o => o.Id == msgId);
+            if (leftover is not null)
+            {
+                db.OutboxMessages.Remove(leftover);
+                await db.SaveChangesAsync();
+            }
+        }
+    }
 }

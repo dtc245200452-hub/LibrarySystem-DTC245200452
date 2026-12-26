@@ -14,7 +14,7 @@ public sealed class ReservationConsumer : BackgroundService
     private static readonly JsonSerializerOptions JsonOptions = LibraryJsonOptions.Default;
 
     private readonly IServiceScopeFactory _scopeFactory;
-    private readonly WorkerEventPublisher _eventPublisher;
+    private readonly IWorkerEventPublisher _eventPublisher;
     private readonly IConfiguration _config;
     private readonly ILogger<ReservationConsumer> _logger;
     private IConnection? _connection;
@@ -22,7 +22,7 @@ public sealed class ReservationConsumer : BackgroundService
 
     public ReservationConsumer(
         IServiceScopeFactory scopeFactory,
-        WorkerEventPublisher eventPublisher,
+        IWorkerEventPublisher eventPublisher,
         IConfiguration config,
         ILogger<ReservationConsumer> logger)
     {
@@ -36,24 +36,10 @@ public sealed class ReservationConsumer : BackgroundService
     {
         _logger.LogInformation("ReservationConsumer BackgroundService is starting...");
 
-        var host = _config["RabbitMQ:HostName"] ?? "localhost";
-        var port = int.TryParse(_config["RabbitMQ:Port"], out var p) ? p : 5672;
-        var user = _config["RabbitMQ:UserName"] ?? "guest";
-        var pass = _config["RabbitMQ:Password"] ?? "guest";
         var queueName = _config["RabbitMQ:QueueName"] ?? RabbitMqTopology.DefaultWorkQueue;
         var dlqQueue = RabbitMqTopology.GetDeadLetterQueue(queueName);
         var maxRetryCount = _config.GetValue<int?>("RabbitMQ:MaxRetryCount") ?? 3;
-
-        var factory = new ConnectionFactory
-        {
-            HostName = host,
-            Port = port,
-            UserName = user,
-            Password = pass,
-            AutomaticRecoveryEnabled = true,
-            TopologyRecoveryEnabled = true,
-            NetworkRecoveryInterval = TimeSpan.FromSeconds(5)
-        };
+        var factory = RabbitMqFactoryHelper.Create(_config);
 
         while (!stoppingToken.IsCancellationRequested)
         {
@@ -62,7 +48,7 @@ public sealed class ReservationConsumer : BackgroundService
                 if (_channel is not null) { try { _channel.Dispose(); } catch { } _channel = null; }
                 if (_connection is not null) { try { _connection.Dispose(); } catch { } _connection = null; }
 
-                _logger.LogInformation("Connecting to RabbitMQ at {Host}:{Port}...", host, port);
+                _logger.LogInformation("Connecting to RabbitMQ at {Host}:{Port}...", factory.HostName, factory.Port);
                 _connection = await factory.CreateConnectionAsync(stoppingToken);
                 _channel = await _connection.CreateChannelAsync(cancellationToken: stoppingToken);
                 _logger.LogInformation("ReservationConsumer connected to RabbitMQ.");

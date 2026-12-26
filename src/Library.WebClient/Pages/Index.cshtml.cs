@@ -13,13 +13,11 @@ public class IndexModel : PageModel
     private static readonly JsonSerializerOptions JsonOptions = LibraryJsonOptions.Default;
 
     private readonly IHttpClientFactory _httpClientFactory;
-    private readonly IConfiguration _config;
     private readonly ILogger<IndexModel> _logger;
 
-    public IndexModel(IHttpClientFactory httpClientFactory, IConfiguration config, ILogger<IndexModel> logger)
+    public IndexModel(IHttpClientFactory httpClientFactory, ILogger<IndexModel> logger)
     {
         _httpClientFactory = httpClientFactory;
-        _config = config;
         _logger = logger;
     }
 

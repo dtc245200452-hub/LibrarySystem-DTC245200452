@@ -12,13 +12,11 @@ public class ReservationsModel : PageModel
     private static readonly JsonSerializerOptions JsonOptions = LibraryJsonOptions.Default;
 
     private readonly IHttpClientFactory _httpClientFactory;
-    private readonly IConfiguration _config;
     private readonly ILogger<ReservationsModel> _logger;
 
-    public ReservationsModel(IHttpClientFactory httpClientFactory, IConfiguration config, ILogger<ReservationsModel> logger)
+    public ReservationsModel(IHttpClientFactory httpClientFactory, ILogger<ReservationsModel> logger)
     {
         _httpClientFactory = httpClientFactory;
-        _config = config;
         _logger = logger;
     }
 

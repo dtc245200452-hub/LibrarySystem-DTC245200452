@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using System.Text.Json;
 using Library.Api.Auth;
 using Library.Api.Middleware;
@@ -17,6 +18,77 @@ public static class ReservationEndpoints
 {
     private static readonly JsonSerializerOptions JsonOptions = LibraryJsonOptions.Default;
 
+    private static readonly Expression<Func<Reservation, ReservationDto>> ToReservationDto = r => new ReservationDto(
+        r.Id,
+        r.BookId,
+        r.Book != null ? r.Book.Title : null,
+        r.UserId,
+        r.User != null ? r.User.FullName : null,
+        r.User != null ? r.User.StudentCode : null,
+        r.Status,
+        r.RejectReason,
+        r.CorrelationId,
+        r.CreatedAt,
+        r.ProcessedAt,
+        r.ExpiresAt,
+        r.BorrowedAt,
+        r.ReturnedAt,
+        r.CancelledAt,
+        r.Priority);
+
+    private static Task RestoreBookCopyAsync(LibraryDbContext db, Guid bookId, DateTime now)
+        => db.Database.ExecuteSqlInterpolatedAsync(
+            $@"UPDATE ""Books""
+               SET ""AvailableCopies"" = CASE
+                   WHEN ""AvailableCopies"" + 1 > ""TotalCopies"" THEN ""TotalCopies""
+                   ELSE ""AvailableCopies"" + 1
+               END,
+               ""UpdatedAt"" = {now}
+               WHERE ""Id"" = {bookId}");
+
+    private static void EnqueueDomainEvent(
+        LibraryDbContext db,
+        Reservation current,
+        string eventType,
+        string routingKey,
+        ReservationStatus status,
+        int? availableAfter,
+        string actor,
+        string summary,
+        string? correlationId,
+        DateTime now)
+    {
+        var domainEvt = new ReservationDomainEvent(
+            EventId: Guid.NewGuid(),
+            EventType: eventType,
+            RoutingKey: routingKey,
+            ReservationId: current.Id,
+            BookId: current.BookId,
+            BookTitle: current.Book?.Title,
+            UserId: current.UserId,
+            UserName: current.User?.FullName,
+            Status: status,
+            RejectReason: null,
+            AvailableCopies: availableAfter,
+            Actor: actor,
+            Summary: summary,
+            CorrelationId: correlationId ?? current.CorrelationId,
+            OccurredAtUtc: now,
+            Priority: current.Priority);
+
+        db.OutboxMessages.Add(new OutboxMessage
+        {
+            Id = domainEvt.EventId,
+            EventType = domainEvt.EventType,
+            Destination = RabbitMqTopology.DomainEventsExchange,
+            RoutingKey = domainEvt.RoutingKey,
+            Payload = JsonSerializer.Serialize(domainEvt, JsonOptions),
+            Priority = (byte)Math.Clamp(current.Priority, 1, RabbitMqTopology.MaxPriority),
+            CorrelationId = domainEvt.CorrelationId,
+            CreatedAtUtc = now
+        });
+    }
+
     public static RouteGroupBuilder MapReservationEndpoints(this RouteGroupBuilder group)
     {
         // GET /reservations - Danh sách tổng hợp đặt mượn (có lọc theo status, userId, priority, phân trang)
@@ -33,8 +105,6 @@ public static class ReservationEndpoints
 
             var query = db.Reservations
                 .AsNoTracking()
-                .Include(r => r.Book)
-                .Include(r => r.User)
                 .AsQueryable();
 
             if (status.HasValue)
@@ -56,24 +126,7 @@ public static class ReservationEndpoints
                 .OrderByDescending(r => r.CreatedAt)
                 .Skip((page - 1) * pageSize)
                 .Take(pageSize)
-                .Select(r => new ReservationDto(
-                    r.Id,
-                    r.BookId,
-                    r.Book != null ? r.Book.Title : null,
-                    r.UserId,
-                    r.User != null ? r.User.FullName : null,
-                    r.User != null ? r.User.StudentCode : null,
-                    r.Status,
-                    r.RejectReason,
-                    r.CorrelationId,
-                    r.CreatedAt,
-                    r.ProcessedAt,
-                    r.ExpiresAt,
-                    r.BorrowedAt,
-                    r.ReturnedAt,
-                    r.CancelledAt,
-                    r.Priority
-                ))
+                .Select(ToReservationDto)
                 .ToListAsync();
 
             return Results.Ok(list);
@@ -189,35 +242,16 @@ public static class ReservationEndpoints
         {
             logger.LogInformation("Handling GET /reservations/{Id}", id);
 
-            var r = await db.Reservations
+            var dto = await db.Reservations
                 .AsNoTracking()
-                .Include(x => x.Book)
-                .Include(x => x.User)
-                .FirstOrDefaultAsync(x => x.Id == id);
+                .Where(x => x.Id == id)
+                .Select(ToReservationDto)
+                .FirstOrDefaultAsync();
 
-            if (r is null)
+            if (dto is null)
             {
                 return Results.NotFound(new { message = $"Không tìm thấy yêu cầu đặt mượn với mã: {id}" });
             }
-
-            var dto = new ReservationDto(
-                r.Id,
-                r.BookId,
-                r.Book?.Title,
-                r.UserId,
-                r.User?.FullName,
-                r.User?.StudentCode,
-                r.Status,
-                r.RejectReason,
-                r.CorrelationId,
-                r.CreatedAt,
-                r.ProcessedAt,
-                r.ExpiresAt,
-                r.BorrowedAt,
-                r.ReturnedAt,
-                r.CancelledAt,
-                r.Priority
-            );
 
             return Results.Ok(dto);
         })
@@ -275,14 +309,7 @@ public static class ReservationEndpoints
 
             if (current.Status == ReservationStatus.Reserved)
             {
-                await db.Database.ExecuteSqlInterpolatedAsync(
-                    $@"UPDATE ""Books""
-                       SET ""AvailableCopies"" = CASE
-                           WHEN ""AvailableCopies"" + 1 > ""TotalCopies"" THEN ""TotalCopies""
-                           ELSE ""AvailableCopies"" + 1
-                       END,
-                       ""UpdatedAt"" = {now}
-                       WHERE ""Id"" = {current.BookId}");
+                await RestoreBookCopyAsync(db, current.BookId, now);
             }
 
             var availableAfter = await db.Books
@@ -291,35 +318,16 @@ public static class ReservationEndpoints
                 .Select(b => (int?)b.AvailableCopies)
                 .FirstOrDefaultAsync();
 
-            var domainEvt = new ReservationDomainEvent(
-                EventId: Guid.NewGuid(),
-                EventType: "ReservationCancelled",
-                RoutingKey: "reservation.cancelled",
-                ReservationId: current.Id,
-                BookId: current.BookId,
-                BookTitle: current.Book?.Title,
-                UserId: current.UserId,
-                UserName: current.User?.FullName,
-                Status: ReservationStatus.Cancelled,
-                RejectReason: null,
-                AvailableCopies: availableAfter,
-                Actor: current.User?.FullName ?? "Reader",
-                Summary: $"Độc giả hủy yêu cầu đặt sách '{current.Book?.Title}'.",
-                CorrelationId: correlationId ?? current.CorrelationId,
-                OccurredAtUtc: now,
-                Priority: current.Priority);
-
-            db.OutboxMessages.Add(new OutboxMessage
-            {
-                Id = domainEvt.EventId,
-                EventType = domainEvt.EventType,
-                Destination = RabbitMqTopology.DomainEventsExchange,
-                RoutingKey = domainEvt.RoutingKey,
-                Payload = JsonSerializer.Serialize(domainEvt, JsonOptions),
-                Priority = (byte)Math.Clamp(current.Priority, 1, RabbitMqTopology.MaxPriority),
-                CorrelationId = domainEvt.CorrelationId,
-                CreatedAtUtc = now
-            });
+            EnqueueDomainEvent(
+                db, current,
+                eventType: "ReservationCancelled",
+                routingKey: "reservation.cancelled",
+                status: ReservationStatus.Cancelled,
+                availableAfter: availableAfter,
+                actor: current.User?.FullName ?? "Reader",
+                summary: $"Độc giả hủy yêu cầu đặt sách '{current.Book?.Title}'.",
+                correlationId: correlationId,
+                now: now);
             await db.SaveChangesAsync();
             await tx.CommitAsync();
             outboxSignal.Notify();
@@ -395,35 +403,16 @@ public static class ReservationEndpoints
                 .Select(b => (int?)b.AvailableCopies)
                 .FirstOrDefaultAsync();
 
-            var domainEvt = new ReservationDomainEvent(
-                EventId: Guid.NewGuid(),
-                EventType: "ReservationBorrowed",
-                RoutingKey: "reservation.borrowed",
-                ReservationId: current.Id,
-                BookId: current.BookId,
-                BookTitle: current.Book?.Title,
-                UserId: current.UserId,
-                UserName: current.User?.FullName,
-                Status: ReservationStatus.Borrowed,
-                RejectReason: null,
-                AvailableCopies: availableAfter,
-                Actor: httpContext.User.Identity?.Name ?? "Librarian",
-                Summary: $"Thủ thư xác nhận giao sách '{current.Book?.Title}' cho {current.User?.FullName}.",
-                CorrelationId: correlationId ?? current.CorrelationId,
-                OccurredAtUtc: now,
-                Priority: current.Priority);
-
-            db.OutboxMessages.Add(new OutboxMessage
-            {
-                Id = domainEvt.EventId,
-                EventType = domainEvt.EventType,
-                Destination = RabbitMqTopology.DomainEventsExchange,
-                RoutingKey = domainEvt.RoutingKey,
-                Payload = JsonSerializer.Serialize(domainEvt, JsonOptions),
-                Priority = (byte)Math.Clamp(current.Priority, 1, RabbitMqTopology.MaxPriority),
-                CorrelationId = domainEvt.CorrelationId,
-                CreatedAtUtc = now
-            });
+            EnqueueDomainEvent(
+                db, current,
+                eventType: "ReservationBorrowed",
+                routingKey: "reservation.borrowed",
+                status: ReservationStatus.Borrowed,
+                availableAfter: availableAfter,
+                actor: httpContext.User.Identity?.Name ?? "Librarian",
+                summary: $"Thủ thư xác nhận giao sách '{current.Book?.Title}' cho {current.User?.FullName}.",
+                correlationId: correlationId,
+                now: now);
             await db.SaveChangesAsync();
             await tx.CommitAsync();
             outboxSignal.Notify();
@@ -492,14 +481,7 @@ public static class ReservationEndpoints
             }
 
             // Atomic SQL Update hoàn kho chống Lost Update khi chạy song song với Worker
-            await db.Database.ExecuteSqlInterpolatedAsync(
-                $@"UPDATE ""Books""
-                   SET ""AvailableCopies"" = CASE
-                       WHEN ""AvailableCopies"" + 1 > ""TotalCopies"" THEN ""TotalCopies""
-                       ELSE ""AvailableCopies"" + 1
-                   END,
-                   ""UpdatedAt"" = {now}
-                   WHERE ""Id"" = {current.BookId}");
+            await RestoreBookCopyAsync(db, current.BookId, now);
 
             var availableAfter = await db.Books
                 .AsNoTracking()
@@ -507,35 +489,16 @@ public static class ReservationEndpoints
                 .Select(b => (int?)b.AvailableCopies)
                 .FirstOrDefaultAsync();
 
-            var domainEvt = new ReservationDomainEvent(
-                EventId: Guid.NewGuid(),
-                EventType: "ReservationReturned",
-                RoutingKey: "reservation.returned",
-                ReservationId: current.Id,
-                BookId: current.BookId,
-                BookTitle: current.Book?.Title,
-                UserId: current.UserId,
-                UserName: current.User?.FullName,
-                Status: ReservationStatus.Returned,
-                RejectReason: null,
-                AvailableCopies: availableAfter,
-                Actor: httpContext.User.Identity?.Name ?? "Librarian",
-                Summary: $"Thủ thư ghi nhận trả sách '{current.Book?.Title}' từ {current.User?.FullName}.",
-                CorrelationId: correlationId ?? current.CorrelationId,
-                OccurredAtUtc: now,
-                Priority: current.Priority);
-
-            db.OutboxMessages.Add(new OutboxMessage
-            {
-                Id = domainEvt.EventId,
-                EventType = domainEvt.EventType,
-                Destination = RabbitMqTopology.DomainEventsExchange,
-                RoutingKey = domainEvt.RoutingKey,
-                Payload = JsonSerializer.Serialize(domainEvt, JsonOptions),
-                Priority = (byte)Math.Clamp(current.Priority, 1, RabbitMqTopology.MaxPriority),
-                CorrelationId = domainEvt.CorrelationId,
-                CreatedAtUtc = now
-            });
+            EnqueueDomainEvent(
+                db, current,
+                eventType: "ReservationReturned",
+                routingKey: "reservation.returned",
+                status: ReservationStatus.Returned,
+                availableAfter: availableAfter,
+                actor: httpContext.User.Identity?.Name ?? "Librarian",
+                summary: $"Thủ thư ghi nhận trả sách '{current.Book?.Title}' từ {current.User?.FullName}.",
+                correlationId: correlationId,
+                now: now);
             await db.SaveChangesAsync();
             await tx.CommitAsync();
             outboxSignal.Notify();
@@ -598,8 +561,6 @@ public static class ReservationEndpoints
 
             var query = db.Reservations
                 .AsNoTracking()
-                .Include(r => r.Book)
-                .Include(r => r.User)
                 .Where(r => r.UserId == userId);
 
             if (status.HasValue)
@@ -609,24 +570,7 @@ public static class ReservationEndpoints
 
             var list = await query
                 .OrderByDescending(r => r.CreatedAt)
-                .Select(r => new ReservationDto(
-                    r.Id,
-                    r.BookId,
-                    r.Book != null ? r.Book.Title : null,
-                    r.UserId,
-                    r.User != null ? r.User.FullName : null,
-                    r.User != null ? r.User.StudentCode : null,
-                    r.Status,
-                    r.RejectReason,
-                    r.CorrelationId,
-                    r.CreatedAt,
-                    r.ProcessedAt,
-                    r.ExpiresAt,
-                    r.BorrowedAt,
-                    r.ReturnedAt,
-                    r.CancelledAt,
-                    r.Priority
-                ))
+                .Select(ToReservationDto)
                 .ToListAsync();
 
             return Results.Ok(list);

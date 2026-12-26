@@ -11,13 +11,11 @@ public class SystemMonitorModel : PageModel
     private static readonly JsonSerializerOptions JsonOptions = LibraryJsonOptions.Default;
 
     private readonly IHttpClientFactory _httpClientFactory;
-    private readonly IConfiguration _config;
     private readonly ILogger<SystemMonitorModel> _logger;
 
-    public SystemMonitorModel(IHttpClientFactory httpClientFactory, IConfiguration config, ILogger<SystemMonitorModel> logger)
+    public SystemMonitorModel(IHttpClientFactory httpClientFactory, ILogger<SystemMonitorModel> logger)
     {
         _httpClientFactory = httpClientFactory;
-        _config = config;
         _logger = logger;
     }
 

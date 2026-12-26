@@ -71,8 +71,8 @@ public sealed class OutboxRelayService : BackgroundService
         _logger.LogInformation("OutboxRelayService stopped.");
     }
 
-    public Task<bool> ProcessPendingBatchAsync(CancellationToken ct = default)
-        => ProcessPendingBatchInternalAsync(ct).ContinueWith(t => t.Result == BatchOutcome.Processed, ct, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+    public async Task<bool> ProcessPendingBatchAsync(CancellationToken ct = default)
+        => await ProcessPendingBatchInternalAsync(ct) == BatchOutcome.Processed;
 
     private enum BatchOutcome { Empty, Processed, BrokerUnavailable }
 

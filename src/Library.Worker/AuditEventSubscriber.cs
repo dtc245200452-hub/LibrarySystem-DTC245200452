@@ -5,6 +5,7 @@ using Library.Contracts.Messaging;
 using Library.Contracts.Serialization;
 using Library.Data;
 using Library.Data.Entities;
+using Library.Worker.Services;
 using Microsoft.EntityFrameworkCore;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
@@ -35,21 +36,7 @@ public sealed class AuditEventSubscriber : BackgroundService
     {
         _logger.LogInformation("AuditEventSubscriber starting...");
 
-        var host = _config["RabbitMQ:HostName"] ?? "localhost";
-        var port = int.TryParse(_config["RabbitMQ:Port"], out var p) ? p : 5672;
-        var user = _config["RabbitMQ:UserName"] ?? "guest";
-        var pass = _config["RabbitMQ:Password"] ?? "guest";
-
-        var factory = new ConnectionFactory
-        {
-            HostName = host,
-            Port = port,
-            UserName = user,
-            Password = pass,
-            AutomaticRecoveryEnabled = true,
-            TopologyRecoveryEnabled = true,
-            NetworkRecoveryInterval = TimeSpan.FromSeconds(5)
-        };
+        var factory = RabbitMqFactoryHelper.Create(_config);
 
         while (!stoppingToken.IsCancellationRequested)
         {

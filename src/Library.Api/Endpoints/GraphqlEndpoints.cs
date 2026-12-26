@@ -2,7 +2,6 @@ using Library.Api.Auth;
 using Library.Api.Graphql;
 using Library.Api.Middleware;
 using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.Authentication.JwtBearer;
 
 namespace Library.Api.Endpoints;
 
@@ -27,7 +26,7 @@ public static class GraphqlEndpoints
                     [new GraphqlError("Trường 'query' trong body JSON là bắt buộc.")]));
             }
 
-            // Hỗ trợ cả JWT Bearer lẫn X-Api-Key cho các trường đặc quyền (summary, users)
+            // Hỗ trợ cả JWT Bearer (scheme mặc định) lẫn X-Api-Key cho các trường đặc quyền (summary, users)
             var isLibrarian = httpContext.User.IsInRole(LibrarianAuthConstants.LibrarianRole);
             if (!isLibrarian)
             {
@@ -35,14 +34,6 @@ public static class GraphqlEndpoints
                 if (apiKeyAuth.Succeeded && apiKeyAuth.Principal?.IsInRole(LibrarianAuthConstants.LibrarianRole) == true)
                 {
                     isLibrarian = true;
-                }
-                else
-                {
-                    var jwtAuth = await httpContext.AuthenticateAsync(JwtBearerDefaults.AuthenticationScheme);
-                    if (jwtAuth.Succeeded && jwtAuth.Principal?.IsInRole(LibrarianAuthConstants.LibrarianRole) == true)
-                    {
-                        isLibrarian = true;
-                    }
                 }
             }
 

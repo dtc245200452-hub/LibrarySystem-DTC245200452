@@ -33,8 +33,7 @@ builder.Services.AddDbContext<LibraryDbContext>(options =>
 });
 
 builder.Services.AddScoped<IReservationProcessor, ReservationProcessor>();
-builder.Services.AddSingleton<WorkerEventPublisher>();
-builder.Services.AddSingleton<IWorkerEventPublisher>(sp => sp.GetRequiredService<WorkerEventPublisher>());
+builder.Services.AddSingleton<IWorkerEventPublisher, WorkerEventPublisher>();
 
 builder.Services.AddHostedService<ReservationConsumer>();
 builder.Services.AddHostedService<HoldExpirationSweeper>();

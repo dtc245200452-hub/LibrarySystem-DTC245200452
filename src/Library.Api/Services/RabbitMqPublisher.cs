@@ -205,6 +205,7 @@ public sealed class RabbitMqPublisher : IRabbitMqPublisher, IAsyncDisposable
                 ex,
                 "Failed to publish domain event {EventType} for Reservation {ReservationId}",
                 domainEvent.EventType, domainEvent.ReservationId);
+            throw;
         }
         finally
         {

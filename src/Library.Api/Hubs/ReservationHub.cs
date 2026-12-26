@@ -40,24 +40,10 @@ public sealed class ReservationHub : Hub
         _logger.LogInformation("SignalR {ConnectionId} joined group '{Group}'", Context.ConnectionId, groupName);
     }
 
-    public async Task LeaveUserGroup(Guid userId)
-    {
-        if (userId == Guid.Empty) return;
-        var groupName = RabbitMqTopology.GetSignalRUserGroup(userId);
-        await Groups.RemoveFromGroupAsync(Context.ConnectionId, groupName);
-        _logger.LogInformation("SignalR {ConnectionId} left group '{Group}'", Context.ConnectionId, groupName);
-    }
-
     [Authorize(Policy = LibrarianAuthConstants.PolicyName)]
     public async Task JoinLibrarianGroup()
     {
         await Groups.AddToGroupAsync(Context.ConnectionId, RabbitMqTopology.SignalRLibrariansGroup);
         _logger.LogInformation("SignalR {ConnectionId} joined group '{Group}'", Context.ConnectionId, RabbitMqTopology.SignalRLibrariansGroup);
-    }
-
-    public async Task LeaveLibrarianGroup()
-    {
-        await Groups.RemoveFromGroupAsync(Context.ConnectionId, RabbitMqTopology.SignalRLibrariansGroup);
-        _logger.LogInformation("SignalR {ConnectionId} left group '{Group}'", Context.ConnectionId, RabbitMqTopology.SignalRLibrariansGroup);
     }
 }

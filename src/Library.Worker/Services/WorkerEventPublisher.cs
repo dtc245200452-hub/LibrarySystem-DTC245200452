@@ -7,6 +7,20 @@ using RabbitMQ.Client;
 
 namespace Library.Worker.Services;
 
+internal static class RabbitMqFactoryHelper
+{
+    public static ConnectionFactory Create(IConfiguration config) => new()
+    {
+        HostName = config["RabbitMQ:HostName"] ?? "localhost",
+        Port = int.TryParse(config["RabbitMQ:Port"], out var p) ? p : 5672,
+        UserName = config["RabbitMQ:UserName"] ?? "guest",
+        Password = config["RabbitMQ:Password"] ?? "guest",
+        AutomaticRecoveryEnabled = true,
+        TopologyRecoveryEnabled = true,
+        NetworkRecoveryInterval = TimeSpan.FromSeconds(5)
+    };
+}
+
 public interface IWorkerEventPublisher
 {
     Task PublishDomainEventAsync(ReservationDomainEvent evt, CancellationToken ct = default);
@@ -38,21 +52,7 @@ public sealed class WorkerEventPublisher : IWorkerEventPublisher, IAsyncDisposab
         if (_channel is not null) { try { _channel.Dispose(); } catch { } _channel = null; }
         if (_connection is not null) { try { _connection.Dispose(); } catch { } _connection = null; }
 
-        var host = _config["RabbitMQ:HostName"] ?? "localhost";
-        var port = int.TryParse(_config["RabbitMQ:Port"], out var p) ? p : 5672;
-        var user = _config["RabbitMQ:UserName"] ?? "guest";
-        var pass = _config["RabbitMQ:Password"] ?? "guest";
-
-        var factory = new ConnectionFactory
-        {
-            HostName = host,
-            Port = port,
-            UserName = user,
-            Password = pass,
-            AutomaticRecoveryEnabled = true,
-            TopologyRecoveryEnabled = true,
-            NetworkRecoveryInterval = TimeSpan.FromSeconds(5)
-        };
+        var factory = RabbitMqFactoryHelper.Create(_config);
 
         _connection = await factory.CreateConnectionAsync(ct);
         _channel = await _connection.CreateChannelAsync(cancellationToken: ct);
